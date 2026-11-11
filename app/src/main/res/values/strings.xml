@@ -2,4 +2,8 @@
 <resources>
     <string name="app_name">Gotcha Shell</string>
     <string name="managed_by_gotcha">Managed by Gotcha</string>
+    <string name="channel_name">Running commands</string>
+    <string name="notification_running">Gotcha Shell is running a command</string>
+    <string name="permission_shell_label">Use the Gotcha shell</string>
+    <string name="permission_shell_description">Run commands in Gotcha Shell\'s Linux environment.</string>
 </resources>
