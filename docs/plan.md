@@ -1,0 +1,211 @@
+# Gotcha Shell: companion app plan
+
+Status: draft, 2026-11-11. Nothing here is built yet.
+
+## Goal
+
+Give Gotcha a full Linux shell without depending on Termux, in a way that the
+shell cannot modify Gotcha: not its settings, chats, memory (Second Brain) or
+tool state.
+
+## Why a separate app
+
+Two facts rule out building the shell into Gotcha itself (the approach
+[Mobile-Harness](https://github.com/techjarves/Mobile-Harness) takes):
+
+- **No isolation.** A shell inside Gotcha runs with Gotcha's Android user ID.
+  PRoot only rewrites file paths; it is not a security boundary. Any command
+  could read or change Gotcha's private data.
+- **Wrong Android target.** Apps that target Android 10 or later may not
+  execute files from their own storage, which is where the Linux programs
+  live. Mobile-Harness targets 28 to get around this. Gotcha targets 34 and
+  depends on it.
+
+A separate app has its own user ID, so Android's sandbox keeps it out of
+Gotcha's data, and it can target 28 while Gotcha stays at 34.
+
+## Architecture
+
+```
+Gotcha (com.gotcha, targetSdk 34)          Gotcha Shell (com.gotcha.shell, targetSdk 28)
+ ├─ ShellBackend interface                  ├─ ShellService (bound, signature-protected)
+ │   ├─ CompanionShellBackend  ── Binder ──►│   ├─ session manager (run-once, jobs, pty)
+ │   └─ TermuxShellBackend (fallback)       │   ├─ PRoot launcher (libproot.so)
+ ├─ installs and updates the companion      │   └─ rootfs installer (Ubuntu arm64)
+ └─ terminal screen                         └─ one "Managed by Gotcha" screen
+```
+
+The companion lives in its own repository (`samosa-ai-com/Gotcha-Shell`). It has
+its own version numbers, tags, releases and CI, and its NDK build and
+third-party sources stay out of Gotcha's repository. The Binder interface
+(AIDL) files are owned by the companion repository and copied into Gotcha; a
+CI check in Gotcha compares their hash against the pinned companion version.
+
+## Access rules
+
+These make the companion usable only by Gotcha.
+
+1. **Signature permission.** Both apps declare
+   `com.gotcha.permission.SHELL` with `protectionLevel="signature"`. Declaring
+   it in both avoids Android's install-order problem. Both apps are signed
+   with the same release key.
+2. **Caller check on every call.** The service requires the permission, and
+   each Binder call also checks that the caller is package `com.gotcha` with a
+   signing certificate matching a SHA-256 pinned in the companion. Debug
+   builds also accept the debug certificate; release builds do not.
+   Gotcha does the same in reverse: before binding, it checks that the
+   installed `com.gotcha.shell` carries the expected certificate, so an
+   impostor app with that package name never receives commands or files.
+3. **No other entry points.** Receivers and providers are not exported; no
+   deep links. The single activity shows "Managed by Gotcha", storage used,
+   Open Gotcha and Uninstall. (An app with no launcher activity gets a
+   system-generated icon anyway, and an invisible app would be stranded if
+   Gotcha were uninstalled.)
+4. **No `sharedUserId`.** Sharing a user ID would merge the two sandboxes.
+5. **One-way interface.** Gotcha calls the shell. The shell has no call that
+   writes to Gotcha.
+6. **No storage permission, ever.** Gotcha's memory and chat assets live in
+   `/storage/emulated/0/Gotcha/`. A companion with storage permission could
+   rewrite them. Files cross only as file descriptors that Gotcha hands over.
+   The cost: the shell cannot browse `/sdcard`.
+7. **Only `INTERNET`** (for `apt`, `pip`, `npm`), plus what a foreground
+   service needs.
+
+### The agent is also a path
+
+Android's sandbox stops the shell from touching Gotcha's files. It does not
+stop text. Gotcha's agent reads shell output, and the agent has tools that
+change settings and memory. So:
+
+- Shell output is wrapped and labelled as untrusted data in the prompt.
+- In a turn that has consumed shell output, tools that modify Gotcha
+  (settings, memory, scheduled tasks) ask the user for confirmation.
+
+## Binder interface (v1)
+
+| Call | Purpose |
+|---|---|
+| `getInfo()` | interface version, rootfs version, disk use, ready state |
+| `install(progressCb)` / `repair()` | download and verify the rootfs |
+| `run(cmd, cwd, env, timeout, stdinFd) → result` | run-once command |
+| `startJob` / `pollJob` / `killJob` | background jobs |
+| `openSession(rows, cols) → socket` / `resize` | interactive terminal |
+| `importFile(fd, guestPath)` / `exportFile(guestPath) → fd` | file transfer |
+| `reset()` | wipe the rootfs |
+
+- The pty stays inside the companion. Gotcha gets one end of a socket pair
+  and the companion relays bytes. Passing the pty device itself between apps
+  may be denied by SELinux.
+- The companion enforces timeouts, a session cap and the 32 KB output cap.
+- Gotcha's command deny-list sits in Gotcha's backend layer, shared by both
+  backends.
+
+## Runtime
+
+- Based on Mobile-Harness (MIT, with attribution): PRoot built from source
+  with CMake, executables packaged as `lib*.so` with
+  `useLegacyPackaging = true`, `pocket_spawn.c` for the pty. NDK 28, 16 KB
+  page alignment.
+- PRoot flags: `-0`, `--link2symlink` (`dpkg` needs hard links), binds for
+  `/dev`, `/proc`, `/sys`, a workspace and an exchange folder. No
+  `/system`, `/vendor` or `/apex` until a tool needs them.
+- Rootfs: Ubuntu arm64, zstd tarball, downloaded on first use, checked
+  against a SHA-256 in a signed manifest. The Ubuntu version is decided by
+  the spike (see below).
+- DNS: `resolv.conf` is written from the phone's active network at session
+  start, not hard-coded.
+- Jobs run under a foreground service.
+- Licences: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3. Gotcha is
+  already GPL-family, and the companion's source is published with its
+  releases.
+
+## Changes in Gotcha
+
+- `ShellBackend` interface. `TermuxTool` becomes `TermuxShellBackend`;
+  `CompanionShellBackend` is new and preferred when the companion is
+  installed. `run_termux_command` becomes `run_shell`, keeping the old name
+  as an alias.
+- Call sites: `AgentEngine`, `ToolExecutor`, `DeviceCapabilities`,
+  `FfmpegCommand`, `MediaConvertTool`, `TermuxFileBridge`, the permissions
+  UI, and the five `termux_*` skill files.
+- `<queries>` entry for `com.gotcha.shell` in the manifest.
+- Settings → Linux shell: install, status, disk use, Repair, Reset,
+  Uninstall. The Termux setup page stays as a fallback section.
+- `update.json` gains a `shell` entry (URL, version, sha256). Gotcha refuses
+  an incompatible interface version, and detects a wiped rootfs (the user
+  cleared the companion's data) and offers to reinstall.
+- Terminal screen built on Termux's Apache-2.0 `terminal-emulator` and
+  `terminal-view` libraries.
+
+## Phases
+
+Order matters: the companion spike comes first because all the feasibility
+risk is there, and its results shape the interface.
+
+| Phase | What is built | Done when |
+|---|---|---|
+| 0. Spike (about 1 week) | Companion with PRoot, a small rootfs, the bound service, and a test client signed with the same key | The spike questions below are answered on both test phones |
+| 1. Runtime | Rootfs install and repair, `run`, jobs, file transfer | `apt install python3 ffmpeg` and `python3 -c` work through the test client |
+| 2. Gotcha refactor | `ShellBackend` with Termux only; no behaviour change. Can overlap the end of phase 1 | Existing Termux tests pass unchanged |
+| 3. Integration | `CompanionShellBackend`, settings page, `update.json`, skills, untrusted-output handling | Termux tool tests pass against the companion |
+| 4. Terminal screen | Interactive pty in Gotcha | vim and htop render; resize works; session survives rotation |
+| 5. Hardening | Caller-check audit, limits, crash recovery, docs | Security review and the tests below pass |
+| 6. Rollout | Companion is the default; Termux stays as fallback for 1–2 releases | Decision on removing the Termux backend |
+
+### Questions the spike must answer
+
+1. Does a bind from Gotcha start the companion on MIUI without the user
+   enabling Autostart? If not, what guided step is needed?
+2. Do Ubuntu 22.04 and 24.04 run under PRoot on both phones, or do newer
+   glibc system calls hit Android's filter? Fall back to 20.04 if so.
+3. How quickly does Android's phantom process killer end a long `apt` or
+   `npm` run, with and without the foreground service?
+4. Does the socket-pair pty relay work with acceptable latency?
+5. Does an app signed with a different key get `SecurityException`?
+
+## Tests
+
+- **Isolation:** from the shell, `ls /data/data/com.gotcha`,
+  `/proc/<gotcha pid>/root`, and `/storage/emulated/0/Gotcha` all fail.
+- **Access:** a differently signed app that declares the permission cannot
+  bind. A debug Gotcha cannot use a release companion.
+- **Integrity:** a tampered rootfs tarball and a companion APK with the wrong
+  sha256 are both rejected.
+- **Robustness:** companion killed mid-command; disk full; companion data
+  cleared; companion older than Gotcha expects.
+- **Injection:** shell output containing instructions does not cause a
+  settings or memory change without confirmation.
+
+## Known limits and risks
+
+- **Process kills.** Android 12 and later end child processes of background
+  apps beyond a system limit. Long builds can die with signal 9. The
+  foreground service reduces this; there is no full fix without ADB.
+- **Speed.** PRoot intercepts every system call, so package installs and
+  compiles are slower than in Termux.
+- **Updates always prompt.** Silent updates need a recent target; the
+  companion targets 28. Installing may show an "app built for an older
+  version of Android" warning.
+- **Target 28 has a limited life.** The minimum installable target rises
+  with each Android release (23 on Android 14, 24 on Android 15).
+- **Play Store is excluded** for the companion at target 28.
+- **Developer verification.** Google announced verification for sideloaded
+  apps, rolling out from late 2026. Check whether both package names need
+  registering.
+- **ARM64 only.** No 32-bit phones. Gotcha's CI emulators are x86_64, so
+  companion end-to-end tests run on real phones unless an x86_64 PRoot and
+  rootfs are also built.
+- **Two installs.** The user still installs a second APK, though Gotcha
+  drives it.
+
+## Open decisions
+
+1. ~~Package name~~ Decided: `com.gotcha.shell`.
+2. ~~Signing key~~ Decided: the same release keystore as Gotcha, held as an
+   organisation-level CI secret. The companion pins a list of certificate
+   hashes, not one, so a key rotation does not break the pairing.
+3. Keep the Termux backend permanently, or remove it after rollout?
+4. Rootfs downloaded on first use (about 60–100 MB), or also an offline
+   companion build with it bundled?
+5. Should the shell get any shared-storage access at all (for example one
+   folder outside `Gotcha/`), or stay file-descriptor only?
