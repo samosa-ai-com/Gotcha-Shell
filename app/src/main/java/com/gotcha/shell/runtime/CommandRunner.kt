@@ -11,7 +11,7 @@ import kotlin.concurrent.thread
 class CommandRunner(private val runtime: ShellRuntime) {
 
     fun run(cmd: String, timeoutSeconds: Int): RunResult {
-        val proc = runtime.spawn(listOf("/bin/sh", "-c", cmd), pty = false)
+        val proc = runtime.spawn(listOf("/bin/sh", "-c", cmd))
         // No stdin for run-once commands: close it so readers see EOF.
         ParcelFileDescriptor.adoptFd(proc.fd1).close()
         val out = CappedReader(ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.adoptFd(proc.fd2)))

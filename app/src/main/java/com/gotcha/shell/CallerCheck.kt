@@ -24,15 +24,14 @@ class CallerCheck(
     }
 
     private fun signingDigests(packageName: String): List<String> {
-        val info = try {
-            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signing = try {
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
         } catch (_: PackageManager.NameNotFoundException) {
-            return emptyList()
+            null
         }
-        val signing = info.signingInfo ?: return emptyList()
         // The current signer(s) of the APK. With several signers, isPinned
         // requires every one of them to be pinned.
-        return signing.apkContentsSigners.map { sha256Hex(it.toByteArray()) }
+        return signing?.apkContentsSigners.orEmpty().map { sha256Hex(it.toByteArray()) }
     }
 
     companion object {

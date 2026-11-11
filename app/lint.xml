@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- targetSdk must stay at 28: from 29 Android forbids executing files
+         from app storage, which PRoot and the rootfs depend on. This is the
+         one deliberate lint exception; see AGENTS.md. -->
+    <issue id="ExpiredTargetSdkVersion" severity="ignore" />
+    <issue id="OldTargetApi" severity="ignore" />
+</lint>

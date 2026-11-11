@@ -65,8 +65,7 @@ class SpikeRootfsInstaller(private val runtime: ShellRuntime, private val cacheD
         root.mkdirs()
         val rootPath = root.canonicalPath
         val tar = TarArchiveInputStream(input)
-        while (true) {
-            val entry = tar.nextEntry ?: break
+        for (entry in generateSequence { tar.nextEntry }) {
             val dest = File(root, entry.name)
             // Refuse entries that would land outside the rootfs.
             val parentPath = dest.parentFile!!.canonicalPath
@@ -84,9 +83,9 @@ class SpikeRootfsInstaller(private val runtime: ShellRuntime, private val cacheD
                     dest.parentFile!!.mkdirs()
                     dest.outputStream().use { tar.copyTo(it) }
                 }
-                else -> continue // device nodes and fifos: not creatable, not needed
+                else -> Unit // device nodes and fifos: not creatable, not needed
             }
-            if (!entry.isSymbolicLink) {
+            if (entry.isDirectory || entry.isFile || entry.isLink) {
                 // Keep exec bits; make everything owner-writable so later
                 // updates and deleteRecursively work.
                 runCatching { Os.chmod(dest.path, (entry.mode and MODE_MASK) or OWNER_RW) }

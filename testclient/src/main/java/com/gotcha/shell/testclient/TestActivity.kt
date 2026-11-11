@@ -59,7 +59,9 @@ class TestActivity : Activity() {
                         perform(service, action, intent)
                     } catch (e: SecurityException) {
                         log("SecurityException: ${e.message}")
-                    } catch (e: Exception) {
+                    } catch (e: android.os.RemoteException) {
+                        log("error: $e")
+                    } catch (e: java.io.IOException) {
                         log("error: $e")
                     }
                     log("done: $action")
@@ -88,7 +90,8 @@ class TestActivity : Activity() {
                 val fg = intent.getBooleanExtra("fg", false)
                 if (fg) service.spikeSetForeground(true).also { log("fg on") }
                 val t0 = SystemClock.elapsedRealtime()
-                val r = service.run(intent.getStringExtra("cmd") ?: "echo hi", intent.getIntExtra("timeout", 30))
+                val cmd = intent.getStringExtra("cmd") ?: "echo hi"
+                val r = service.run(cmd, intent.getIntExtra("timeout", DEFAULT_TIMEOUT_S))
                 if (fg) service.spikeSetForeground(false)
                 log("run: exit=${r.exitCode} timedOut=${r.timedOut} truncated=${r.truncated} " +
                     "in ${SystemClock.elapsedRealtime() - t0} ms")
@@ -104,7 +107,7 @@ class TestActivity : Activity() {
 
     /** Opens a pty session and times single keystrokes until bash echoes them. */
     private fun session(service: IShellService) {
-        val pfd = service.openSession(24, 80)
+        val pfd = service.openSession(ROWS, COLS)
         val input = ParcelFileDescriptor.AutoCloseInputStream(pfd.dup())
         val out = ParcelFileDescriptor.AutoCloseOutputStream(pfd)
         // Wait for a prompt, then type.
@@ -137,6 +140,9 @@ class TestActivity : Activity() {
 
     private companion object {
         const val TAG = "ShellTest"
+        const val DEFAULT_TIMEOUT_S = 30
+        const val ROWS = 24
+        const val COLS = 80
         const val KEYSTROKES = 20
         const val NANOS_PER_MS = 1_000_000L
         const val BUFFER = 4096

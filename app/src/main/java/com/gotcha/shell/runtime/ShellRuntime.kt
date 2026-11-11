@@ -20,8 +20,8 @@ class ShellRuntime(private val context: Context) {
 
     fun setActive(release: String) = activeFile.writeText(release)
 
-    /** Spawns [guestCommand] inside the active rootfs. */
-    fun spawn(guestCommand: List<String>, pty: Boolean, rows: Int = 0, cols: Int = 0): SpawnedProcess {
+    /** Spawns [guestCommand] inside the active rootfs, on a pty if [rows] > 0. */
+    fun spawn(guestCommand: List<String>, rows: Int = 0, cols: Int = 0): SpawnedProcess {
         val release = checkNotNull(activeRelease) { "No rootfs installed" }
         val rootfs = rootfsDir(release)
         val prootTmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
@@ -58,11 +58,11 @@ class ShellRuntime(private val context: Context) {
             argv.toTypedArray(),
             env.toTypedArray(),
             context.filesDir.absolutePath,
-            pty,
             rows,
             cols,
         ) ?: error("spawn failed")
-        return SpawnedProcess(result[0], result[1], result[2], result[3])
+        val (pid, fd1, fd2) = result
+        return SpawnedProcess(pid, fd1, fd2, result.last())
     }
 }
 
