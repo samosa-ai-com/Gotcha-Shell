@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Declared here as Gotcha will, so install order does not matter. -->
+    <permission
+        android:name="com.gotcha.permission.SHELL"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.gotcha.permission.SHELL" />
+
+    <queries>
+        <package android:name="com.gotcha.shell" />
+    </queries>
+
+    <application
+        android:label="Shell test client"
+        android:theme="@android:style/Theme.DeviceDefault">
+        <!-- Exported so adb can drive it with am start; debug-only app. -->
+        <activity
+            android:name=".TestActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
