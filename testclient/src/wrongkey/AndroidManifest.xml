@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- A differently signed app cannot redeclare a permission the shell
+         already owns (the install fails), so this variant only requests it. -->
+    <permission
+        android:name="com.gotcha.permission.SHELL"
+        tools:node="remove" />
+</manifest>

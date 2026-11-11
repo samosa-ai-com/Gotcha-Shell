@@ -19,3 +19,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "gotcha-shell"
 include(":app")
+include(":testclient")
