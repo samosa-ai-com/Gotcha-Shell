@@ -8,14 +8,14 @@ object NativeSpawn {
 
     /**
      * Starts [argv] and returns `[pid, fd1, fd2, fd3]`, or null on failure.
-     * With [pty], fd1 is the pty master. Without, fd1 is the child's stdin,
+     * [rows] > 0 gives the child a pty of [rows] x [cols]; then fd1 is the
+     * pty master. Without, fd1 is the child's stdin,
      * fd2 its stdout and fd3 its stderr. The caller owns the descriptors.
      */
     external fun spawn(
         argv: Array<String>,
         env: Array<String>,
         cwd: String,
-        pty: Boolean,
         rows: Int,
         cols: Int,
     ): IntArray?

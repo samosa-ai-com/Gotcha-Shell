@@ -45,13 +45,15 @@ static void close_fd(int *fd) {
 }
 
 // Returns {pid, fd1, fd2, fd3}, or null on failure.
+// rows > 0 requests a pty of rows x cols.
 // With a pty: fd1 is the pty master, fd2 and fd3 are -1.
 // Without:    fd1 writes the child's stdin, fd2 reads stdout, fd3 reads stderr.
 JNIEXPORT jintArray JNICALL
 Java_com_gotcha_shell_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobjectArray java_argv,
                                                  jobjectArray java_env, jstring java_cwd,
-                                                 jboolean use_pty, jint rows, jint cols) {
+                                                 jint rows, jint cols) {
     (void)self;
+    const int use_pty = rows > 0;
     char **argv = to_c_array(env, java_argv);
     char **envp = to_c_array(env, java_env);
     const char *cwd_utf = (*env)->GetStringUTFChars(env, java_cwd, NULL);
@@ -83,7 +85,7 @@ Java_com_gotcha_shell_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobje
             int slave = open(slave_name, O_RDWR);
             if (slave < 0 || ioctl(slave, TIOCSCTTY, 0) != 0) _exit(126);
             struct winsize size = {
-                .ws_row = (unsigned short)(rows > 0 ? rows : 24),
+                .ws_row = (unsigned short)rows,
                 .ws_col = (unsigned short)(cols > 0 ? cols : 80),
             };
             ioctl(slave, TIOCSWINSZ, &size);

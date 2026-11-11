@@ -36,18 +36,17 @@ class PtySession private constructor(
     private fun pump(from: InputStream, to: OutputStream) {
         val buf = ByteArray(BUFFER)
         try {
-            from.use { input ->
-                to.use { output ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        output.flush()
-                    }
-                }
+            var n = from.read(buf)
+            while (n >= 0) {
+                to.write(buf, 0, n)
+                to.flush()
+                n = from.read(buf)
             }
         } catch (_: IOException) {
             // Either side went away; fall through to close.
+        } finally {
+            runCatching { from.close() }
+            runCatching { to.close() }
         }
         close()
     }
@@ -70,7 +69,7 @@ class PtySession private constructor(
 
         /** Starts a login shell and returns the client's end of the socket. */
         fun open(runtime: ShellRuntime, rows: Int, cols: Int): ParcelFileDescriptor {
-            val proc = runtime.spawn(listOf("/bin/bash", "-l"), pty = true, rows = rows, cols = cols)
+            val proc = runtime.spawn(listOf("/bin/bash", "-l"), rows.coerceAtLeast(1), cols)
             val pair = ParcelFileDescriptor.createSocketPair()
             PtySession(proc.pid, ParcelFileDescriptor.adoptFd(proc.fd1), pair[0]).start()
             return pair[1]

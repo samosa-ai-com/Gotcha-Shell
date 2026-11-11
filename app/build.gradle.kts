@@ -59,6 +59,10 @@ android {
     // PRoot and its loader ship as lib*.so so the installer extracts them to
     // nativeLibraryDir, the one app location Android lets us execute from.
     packaging.jniLibs.useLegacyPackaging = true
+    lint {
+        abortOnError = true
+        lintConfig = file("lint.xml")
+    }
 }
 
 dependencies {
