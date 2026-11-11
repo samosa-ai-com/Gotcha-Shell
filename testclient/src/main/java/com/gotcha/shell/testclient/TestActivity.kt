@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
  *   adb shell am start -S -n com.gotcha.shell.testclient/.TestActivity \
  *       --es action run --es cmd 'echo hi' --ei timeout 30
  *
- * Actions: info, run (cmd, timeout), install (release), fg (on: boolean),
+ * Actions: info, run (cmd, timeout, fg), install (release), fg (on: boolean),
  * session (measures keystroke echo latency). Results go to the screen and to
  * logcat under the tag ShellTest.
  */
@@ -83,8 +83,13 @@ class TestActivity : Activity() {
                 log("info: version=${it.interfaceVersion} ready=${it.rootfsReady} release=${it.rootfsRelease}")
             }
             "run" -> {
+                // The service is destroyed on unbind, so foreground state has
+                // to be set within the same binding as the command.
+                val fg = intent.getBooleanExtra("fg", false)
+                if (fg) service.spikeSetForeground(true).also { log("fg on") }
                 val t0 = SystemClock.elapsedRealtime()
                 val r = service.run(intent.getStringExtra("cmd") ?: "echo hi", intent.getIntExtra("timeout", 30))
+                if (fg) service.spikeSetForeground(false)
                 log("run: exit=${r.exitCode} timedOut=${r.timedOut} truncated=${r.truncated} " +
                     "in ${SystemClock.elapsedRealtime() - t0} ms")
                 log("stdout:\n${r.stdout}")
