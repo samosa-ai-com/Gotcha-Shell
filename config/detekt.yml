@@ -1,0 +1,5 @@
+# Overrides on top of detekt's default config. No baseline: fix findings.
+complexity:
+  TooManyFunctions:
+    # A Binder stub has to override every method of its AIDL interface.
+    ignoreOverridden: true

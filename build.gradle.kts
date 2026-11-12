@@ -9,5 +9,6 @@ subprojects {
     apply(plugin = "io.gitlab.arturbosch.detekt")
     extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
         buildUponDefaultConfig = true
+        config.setFrom(rootProject.files("config/detekt.yml"))
     }
 }
