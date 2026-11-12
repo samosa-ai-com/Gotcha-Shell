@@ -22,6 +22,7 @@ import kotlin.concurrent.thread
  *   adb shell am start -S -n com.gotcha.shell.testclient/.TestActivity \
  *       --es action run --es cmd 'echo hi' --ei timeout 30
  *
+ * Optional "delay" (long, ms) waits before binding.
  * Actions: info, run (cmd, timeout, fg), install (release), fg (on: boolean),
  * session (measures keystroke echo latency). Results go to the screen and to
  * logcat under the tag ShellTest.
@@ -47,6 +48,17 @@ class TestActivity : Activity() {
     }
 
     private fun handle(intent: Intent) {
+        // "delay" (ms) postpones the bind, so the test can move this app to
+        // the background first and check how the companion starts then.
+        val delay = intent.getLongExtra("delay", 0)
+        if (delay > 0) {
+            output.postDelayed({ bind(intent) }, delay)
+        } else {
+            bind(intent)
+        }
+    }
+
+    private fun bind(intent: Intent) {
         val action = intent.getStringExtra("action") ?: "info"
         val started = SystemClock.elapsedRealtime()
         val bindIntent = Intent().setComponent(ComponentName("com.gotcha.shell", "com.gotcha.shell.ShellService"))

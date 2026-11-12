@@ -19,9 +19,11 @@ test client's visible activity started the process
 (`Start proc … for service … caller=com.gotcha.shell.testclient`) and
 connected in 525 ms. Later binds to a running companion took 30–40 ms.
 
-Not tested: a bind from a caller that is itself in the background (for
-example a Gotcha scheduled task). MIUI may block that case; test it in
-Phase 1 before relying on it.
+**Also yes from a background caller.** The test client was sent to the home
+screen and bound 15 s later (`--el delay 15000`) while at oom adj 501. MIUI
+started the force-stopped companion and the bind connected in 587 ms.
+Not tested: a caller cached for a long time, or a bind from a Gotcha
+WorkManager job.
 
 ### 2. Which Ubuntu releases run under PRoot?
 
@@ -142,4 +144,3 @@ processes, not arm64 ones. So only the parts that do not start PRoot can be chec
 ## Still to do before Phase 0 is complete
 
 - Repeat questions 1–4 on the second phone.
-- Question 1 with the caller in the background.
