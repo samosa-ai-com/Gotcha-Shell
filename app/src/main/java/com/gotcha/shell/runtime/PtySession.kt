@@ -17,6 +17,7 @@ class PtySession private constructor(
     private val pid: Int,
     private val master: ParcelFileDescriptor,
     private val local: ParcelFileDescriptor,
+    private val onClose: () -> Unit,
 ) {
     @Volatile private var closed = false
 
@@ -61,17 +62,24 @@ class PtySession private constructor(
         runCatching { Os.shutdown(local.fileDescriptor, OsConstants.SHUT_RDWR) }
         runCatching { local.close() }
         runCatching { master.close() }
+        onClose()
     }
 
     companion object {
         private const val BUFFER = 8192
         private const val SIGHUP = 1
 
-        /** Starts a login shell and returns the client's end of the socket. */
-        fun open(runtime: ShellRuntime, rows: Int, cols: Int): ParcelFileDescriptor {
-            val proc = runtime.spawn(listOf("/bin/bash", "-l"), rows.coerceAtLeast(1), cols)
+        /**
+         * Starts a login shell and returns the client's end of the socket.
+         * [onClose] runs once when the session ends from either side.
+         */
+        fun open(runtime: ShellRuntime, rows: Int, cols: Int, onClose: () -> Unit): ParcelFileDescriptor {
+            val proc = runtime.spawn(
+                listOf("/bin/bash", "-l"),
+                ShellRuntime.Options(rows = rows.coerceAtLeast(1), cols = cols),
+            )
             val pair = ParcelFileDescriptor.createSocketPair()
-            PtySession(proc.pid, ParcelFileDescriptor.adoptFd(proc.fd1), pair[0]).start()
+            PtySession(proc.pid, ParcelFileDescriptor.adoptFd(proc.fd1), pair[0], onClose).start()
             return pair[1]
         }
     }

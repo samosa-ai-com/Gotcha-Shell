@@ -4,14 +4,25 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.usage.StorageStatsManager
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.RemoteException
+import android.os.storage.StorageManager
 import com.gotcha.shell.runtime.CommandRunner
+import com.gotcha.shell.runtime.FileTransfer
+import com.gotcha.shell.runtime.JobManager
 import com.gotcha.shell.runtime.PtySession
+import com.gotcha.shell.runtime.Rootfs
+import com.gotcha.shell.runtime.RootfsConfig
+import com.gotcha.shell.runtime.RootfsInstaller
 import com.gotcha.shell.runtime.ShellRuntime
-import com.gotcha.shell.runtime.SpikeRootfsInstaller
+import com.gotcha.shell.runtime.WorkTracker
+import java.io.File
+import java.io.IOException
 
 /**
  * The bound service Gotcha talks to. The manifest requires the
@@ -20,19 +31,31 @@ import com.gotcha.shell.runtime.SpikeRootfsInstaller
  */
 class ShellService : Service() {
     private lateinit var callerCheck: CallerCheck
+    private lateinit var rootfs: Rootfs
     private lateinit var runtime: ShellRuntime
     private lateinit var runner: CommandRunner
-    private lateinit var installer: SpikeRootfsInstaller
+    private lateinit var installer: RootfsInstaller
+    private lateinit var jobs: JobManager
+    private lateinit var files: FileTransfer
+    private lateinit var work: WorkTracker
 
     override fun onCreate() {
         super.onCreate()
         callerCheck = CallerCheck(packageManager)
-        runtime = ShellRuntime(this)
+        rootfs = Rootfs(filesDir)
+        runtime = ShellRuntime(this, rootfs)
         runner = CommandRunner(runtime)
-        installer = SpikeRootfsInstaller(runtime, cacheDir)
+        installer = RootfsInstaller(rootfs, cacheDir)
+        work = WorkTracker(onBusy = ::enterForeground, onIdle = ::leaveForeground)
+        jobs = JobManager(runtime, File(noBackupFilesDir, "jobs"), work)
+        files = FileTransfer(runtime, runner)
     }
 
     override fun onBind(intent: Intent): IBinder = binder
+
+    // Started only by enterForeground, so that work survives the client
+    // unbinding. Not restarted after a kill: jobs are gone with the process.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 
     private fun enforceCaller() = callerCheck.enforce(Binder.getCallingUid())
 
@@ -41,36 +64,117 @@ class ShellService : Service() {
             enforceCaller()
             return ShellInfo().apply {
                 interfaceVersion = INTERFACE_VERSION
-                rootfsRelease = runtime.activeRelease
+                rootfsRelease = rootfs.release
                 rootfsReady = rootfsRelease != null
+                installing = installer.isInstalling
+                dataBytes = dataBytes()
+                runningJobs = jobs.runningCount
             }
         }
 
-        override fun run(cmd: String, timeoutSeconds: Int): RunResult {
+        override fun run(request: RunRequest): RunResult {
             enforceCaller()
-            return runner.run(cmd, timeoutSeconds)
+            return work.around { runner.run(request) }
         }
 
         override fun openSession(rows: Int, cols: Int): ParcelFileDescriptor {
             enforceCaller()
-            return PtySession.open(runtime, rows, cols)
-        }
-
-        override fun spikeInstallRootfs(release: String): String {
-            enforceCaller()
-            return runCatching { installer.install(release) }.getOrElse { "failed: $it" }
-        }
-
-        override fun spikeSetForeground(foreground: Boolean) {
-            enforceCaller()
-            if (foreground) {
-                // A bound service may call startForeground without being
-                // started; this keeps the process in the foreground state.
-                startForeground(NOTIFICATION_ID, notification())
-            } else {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+            work.begin()
+            return try {
+                PtySession.open(runtime, rows, cols, onClose = work::end)
+            } catch (e: IllegalStateException) {
+                work.end()
+                throw e
             }
         }
+
+        override fun install(callback: IInstallCallback?): String? {
+            enforceCaller()
+            return work.around {
+                try {
+                    jobs.killAll()
+                    installer.install { phase, done, total ->
+                        // A client that went away must not stop the install.
+                        try {
+                            callback?.onProgress(phase, done, total)
+                        } catch (_: RemoteException) {
+                            Unit
+                        }
+                    }
+                    null
+                } catch (e: IOException) {
+                    "Install failed: ${e.message}"
+                } catch (e: IllegalStateException) {
+                    "Install failed: ${e.message}"
+                }
+            }
+        }
+
+        override fun repair(): RunResult {
+            enforceCaller()
+            check(rootfs.isReady) { "No rootfs installed" }
+            return work.around {
+                RootfsConfig.apply(rootfs.dir)
+                runner.execute(
+                    listOf("/bin/sh", "-c", "dpkg --configure -a && apt-get -f install -y"),
+                    ShellRuntime.Options(env = listOf("DEBIAN_FRONTEND=noninteractive")),
+                    REPAIR_TIMEOUT_S,
+                )
+            }
+        }
+
+        override fun reset() {
+            enforceCaller()
+            check(!installer.isInstalling) { "Install in progress" }
+            jobs.killAll()
+            rootfs.delete()
+        }
+
+        override fun startJob(request: RunRequest): String {
+            enforceCaller()
+            return jobs.start(request)
+        }
+
+        override fun pollJob(jobId: String, stdoutOffset: Long, stderrOffset: Long): JobStatus {
+            enforceCaller()
+            return jobs.poll(jobId, stdoutOffset, stderrOffset)
+        }
+
+        override fun killJob(jobId: String): Boolean {
+            enforceCaller()
+            return jobs.kill(jobId)
+        }
+
+        override fun importFile(source: ParcelFileDescriptor, guestPath: String): RunResult {
+            enforceCaller()
+            return work.around { files.import(source, guestPath) }
+        }
+
+        override fun exportFile(guestPath: String): ParcelFileDescriptor? {
+            enforceCaller()
+            return files.export(guestPath)
+        }
+    }
+
+    private fun dataBytes(): Long = try {
+        val stats = getSystemService(StorageStatsManager::class.java)
+            .queryStatsForPackage(StorageManager.UUID_DEFAULT, packageName, Process.myUserHandle())
+        stats.dataBytes + stats.cacheBytes
+    } catch (_: IOException) {
+        -1
+    }
+
+    private fun enterForeground() {
+        // Started as well as bound, so unbinding does not destroy the service
+        // while work runs. Target 28 may start a foreground service from the
+        // background; startForeground follows at once, as required.
+        startForegroundService(Intent(this, ShellService::class.java))
+        startForeground(NOTIFICATION_ID, notification())
+    }
+
+    private fun leaveForeground() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun notification(): Notification {
@@ -86,8 +190,9 @@ class ShellService : Service() {
     }
 
     companion object {
-        const val INTERFACE_VERSION = 1
+        const val INTERFACE_VERSION = 2
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL = "shell"
+        private const val REPAIR_TIMEOUT_S = 60 * 60
     }
 }
