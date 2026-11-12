@@ -44,15 +44,21 @@ static void close_fd(int *fd) {
     *fd = -1;
 }
 
-// Returns {pid, fd1, fd2, fd3}, or null on failure.
+// options = {stdin_fd, rows, cols}. Returns {pid, fd1, fd2, fd3}, or null.
 // rows > 0 requests a pty of rows x cols.
 // With a pty: fd1 is the pty master, fd2 and fd3 are -1.
-// Without:    fd1 writes the child's stdin, fd2 reads stdout, fd3 reads stderr.
+// Without:    fd2 reads stdout, fd3 reads stderr. If stdin_fd >= 0 the child
+//             reads it as stdin (the caller keeps ownership) and fd1 is -1;
+//             otherwise fd1 writes the child's stdin.
 JNIEXPORT jintArray JNICALL
 Java_com_gotcha_shell_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobjectArray java_argv,
                                                  jobjectArray java_env, jstring java_cwd,
-                                                 jint rows, jint cols) {
+                                                 jintArray java_options) {
     (void)self;
+    jint options[3] = {-1, 0, 0};
+    (*env)->GetIntArrayRegion(env, java_options, 0, 3, options);
+    const int stdin_fd = options[0];
+    const jint rows = options[1], cols = options[2];
     const int use_pty = rows > 0;
     char **argv = to_c_array(env, java_argv);
     char **envp = to_c_array(env, java_env);
@@ -70,7 +76,7 @@ Java_com_gotcha_shell_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobje
         if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) goto fail;
         const char *name = ptsname(master);
         if (!name || !(slave_name = strdup(name))) goto fail;
-    } else if (pipe2(in_pipe, O_CLOEXEC) != 0 || pipe2(out_pipe, O_CLOEXEC) != 0 ||
+    } else if ((stdin_fd < 0 && pipe2(in_pipe, O_CLOEXEC) != 0) || pipe2(out_pipe, O_CLOEXEC) != 0 ||
                pipe2(err_pipe, O_CLOEXEC) != 0) {
         goto fail;
     }
@@ -95,7 +101,7 @@ Java_com_gotcha_shell_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobje
             if (slave > STDERR_FILENO) close(slave);
         } else {
             setpgid(0, 0);
-            dup2(in_pipe[0], STDIN_FILENO);
+            dup2(stdin_fd >= 0 ? stdin_fd : in_pipe[0], STDIN_FILENO);
             dup2(out_pipe[1], STDOUT_FILENO);
             dup2(err_pipe[1], STDERR_FILENO);
         }
