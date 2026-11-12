@@ -125,6 +125,20 @@ supplementary groups (`sdcard_rw` and others) than the app itself.
 - The release build pins Gotcha's release certificate SHA-256, read from a
   built Gotcha release APK. A release companion was not built or tested.
 
+## Emulator (x86_64, Android 16)
+
+The arm64-only companion installs on the x86_64 Google emulator image
+through its ARM translation layer (`libndk_translation`), but PRoot does not
+run there: `echo hi` produced no output and was killed at the 60 s timeout.
+Under translation PRoot's ptrace sees the host's x86_64 processes, not arm64
+ones. So only the parts that do not start PRoot can be checked on it:
+
+- Q1: a bind from a foreground app started the stopped companion in 423 ms.
+  This says nothing about MIUI.
+- Q2: the rootfs downloads and unpacks (6 s), but nothing runs in it.
+- Q3 and Q4: cannot be tested.
+- Q5: same result as the phone, `SecurityException` at `bindService`.
+
 ## Still to do before Phase 0 is complete
 
 - Repeat questions 1–4 on the second phone.
