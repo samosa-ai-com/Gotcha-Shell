@@ -2,22 +2,37 @@ package com.gotcha.shell.runtime
 
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.gotcha.shell.RunRequest
 import com.gotcha.shell.RunResult
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import kotlin.concurrent.thread
 
 /** Runs one command to completion with a timeout and an output cap. */
 class CommandRunner(private val runtime: ShellRuntime) {
 
-    fun run(cmd: String, timeoutSeconds: Int): RunResult {
-        val proc = runtime.spawn(listOf("/bin/sh", "-c", cmd))
-        // No stdin for run-once commands: close it so readers see EOF.
-        ParcelFileDescriptor.adoptFd(proc.fd1).close()
+    fun run(request: RunRequest): RunResult = request.stdin.use { stdin ->
+        execute(
+            listOf("/bin/sh", "-c", request.cmd),
+            ShellRuntime.Options(
+                cwd = request.cwd?.let(RequestPolicy::checkGuestPath),
+                env = RequestPolicy.checkEnv(request.env),
+                stdinFd = stdin?.fd ?: -1,
+            ),
+            RequestPolicy.runTimeout(request.timeoutSeconds),
+        )
+    }
+
+    /** Runs [argv] in the guest and waits up to [timeoutSeconds]. */
+    fun execute(argv: List<String>, options: ShellRuntime.Options, timeoutSeconds: Int): RunResult {
+        val proc = runtime.spawn(argv, options)
+        // Without a caller stdin: close ours so the command sees EOF.
+        if (proc.fd1 >= 0) ParcelFileDescriptor.adoptFd(proc.fd1).close()
         val out = CappedReader(ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.adoptFd(proc.fd2)))
         val err = CappedReader(ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.adoptFd(proc.fd3)))
 
-        val deadline = SystemClock.elapsedRealtime() + timeoutSeconds.coerceIn(1, MAX_TIMEOUT_S) * MS_PER_S
+        val deadline = SystemClock.elapsedRealtime() + timeoutSeconds * MS_PER_S
         var exit = NativeSpawn.waitFor(proc.pid, true)
         while (exit == NativeSpawn.STILL_RUNNING && SystemClock.elapsedRealtime() < deadline) {
             Thread.sleep(POLL_MS)
@@ -49,14 +64,14 @@ class CommandRunner(private val runtime: ShellRuntime) {
         private val worker = thread(name = "run-reader") {
             stream.use { input ->
                 val chunk = ByteArray(CHUNK)
-                while (true) {
-                    val n = try { input.read(chunk) } catch (_: java.io.IOException) { -1 }
-                    if (n < 0) break
+                var n = readOrEof(input, chunk)
+                while (n >= 0) {
                     synchronized(buffer) {
                         val room = OUTPUT_CAP - buffer.size()
                         if (n > room) truncated = true
                         if (room > 0) buffer.write(chunk, 0, minOf(n, room))
                     }
+                    n = readOrEof(input, chunk)
                 }
             }
         }
@@ -64,12 +79,17 @@ class CommandRunner(private val runtime: ShellRuntime) {
         fun join(ms: Long) = worker.join(ms)
 
         fun text(): String = synchronized(buffer) { buffer.toString(Charsets.UTF_8.name()) }
+
+        private fun readOrEof(input: InputStream, chunk: ByteArray): Int = try {
+            input.read(chunk)
+        } catch (_: IOException) {
+            -1
+        }
     }
 
     private companion object {
         const val OUTPUT_CAP = 32 * 1024
         const val CHUNK = 8192
-        const val MAX_TIMEOUT_S = 3600
         const val MS_PER_S = 1000L
         const val POLL_MS = 50L
         const val DRAIN_MS = 2000L

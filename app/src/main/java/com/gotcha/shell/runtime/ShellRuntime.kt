@@ -9,21 +9,23 @@ import java.io.File
  * The argument list and environment follow Mobile-Harness's RuntimeInstaller
  * (https://github.com/techjarves/Mobile-Harness, MIT).
  */
-class ShellRuntime(private val context: Context) {
+class ShellRuntime(private val context: Context, val rootfs: Rootfs) {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-    private val activeFile = File(context.filesDir, "active-rootfs")
 
-    val activeRelease: String?
-        get() = activeFile.takeIf { it.isFile }?.readText()?.trim()?.takeIf { rootfsDir(it).isDirectory }
+    /** How to start a guest command. */
+    data class Options(
+        val cwd: String? = null,
+        val env: List<String> = emptyList(),
+        /** Descriptor to use as stdin; the caller keeps ownership. -1 for a pipe. */
+        val stdinFd: Int = -1,
+        /** Above 0: run on a pty of this size. */
+        val rows: Int = 0,
+        val cols: Int = 0,
+    )
 
-    fun rootfsDir(release: String) = File(context.filesDir, "rootfs-$release")
-
-    fun setActive(release: String) = activeFile.writeText(release)
-
-    /** Spawns [guestCommand] inside the active rootfs, on a pty if [rows] > 0. */
-    fun spawn(guestCommand: List<String>, rows: Int = 0, cols: Int = 0): SpawnedProcess {
-        val release = checkNotNull(activeRelease) { "No rootfs installed" }
-        val rootfs = rootfsDir(release)
+    /** Spawns [guestCommand] inside the rootfs. */
+    fun spawn(guestCommand: List<String>, options: Options = Options()): SpawnedProcess {
+        check(rootfs.isReady) { "No rootfs installed" }
         val prootTmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val argv = buildList {
             add(File(nativeDir, "libproot.so").absolutePath)
@@ -31,35 +33,39 @@ class ShellRuntime(private val context: Context) {
             add("--link2symlink")
             add("-0")
             add("-r")
-            add(rootfs.absolutePath)
+            add(rootfs.dir.absolutePath)
             listOf("/dev", "/proc", "/sys").forEach {
                 add("-b")
                 add(it)
             }
             add("-w")
-            add("/root")
+            add(options.cwd ?: "/root")
             addAll(guestCommand)
         }
-        val env = listOf(
-            "HOME=/root",
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "LANG=C.UTF-8",
-            "TERM=xterm-256color",
-            "LD_LIBRARY_PATH=${nativeDir.absolutePath}",
-            "PROOT_TMP_DIR=${prootTmp.absolutePath}",
-            "PROOT_LOADER=${File(nativeDir, "libprootloader.so").absolutePath}",
-            // Mobile-Harness found PRoot's seccomp acceleration unreliable on
-            // some Android kernels; ptrace-only is slower but works everywhere.
-            "PROOT_NO_SECCOMP=1",
+        // One entry per name: with duplicates, glibc's getenv returns the
+        // first, which would make overriding order-dependent.
+        val env = linkedMapOf(
+            "HOME" to "/root",
+            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "LANG" to "C.UTF-8",
+            "TERM" to "xterm-256color",
             // glibc 2.35+ registers rseq, which PRoot does not translate.
-            "GLIBC_TUNABLES=glibc.pthread.rseq=0",
+            "GLIBC_TUNABLES" to "glibc.pthread.rseq=0",
         )
+        // Caller entries may replace the defaults above but not the PRoot
+        // settings below; EnvPolicy has already refused PROOT_* and LD_*.
+        options.env.forEach { entry -> env[entry.substringBefore('=')] = entry.substringAfter('=') }
+        env["LD_LIBRARY_PATH"] = nativeDir.absolutePath
+        env["PROOT_TMP_DIR"] = prootTmp.absolutePath
+        env["PROOT_LOADER"] = File(nativeDir, "libprootloader.so").absolutePath
+        // Mobile-Harness found PRoot's seccomp acceleration unreliable on
+        // some Android kernels; ptrace-only is slower but works everywhere.
+        env["PROOT_NO_SECCOMP"] = "1"
         val result = NativeSpawn.spawn(
             argv.toTypedArray(),
-            env.toTypedArray(),
+            env.map { (k, v) -> "$k=$v" }.toTypedArray(),
             context.filesDir.absolutePath,
-            rows,
-            cols,
+            intArrayOf(options.stdinFd, options.rows, options.cols),
         ) ?: error("spawn failed")
         val (pid, fd1, fd2) = result
         return SpawnedProcess(pid, fd1, fd2, result.last())
