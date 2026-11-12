@@ -35,7 +35,8 @@ class RootfsInstaller(private val rootfs: Rootfs, private val cacheDir: File) {
             val actual = sha256(tarball)
             check(actual == SHA256) { "Checksum mismatch: got $actual" }
 
-            val staging = File(rootfs.dir.parentFile, "rootfs.partial")
+            // Outside the rootfs* names, which Rootfs.delete() removes below.
+            val staging = File(rootfs.dir.parentFile, "install-staging")
             Rootfs.deleteTree(staging)
             val size = tarball.length()
             CountingStream(tarball.inputStream().buffered()) { progress.report("extract", it, size) }.use {
