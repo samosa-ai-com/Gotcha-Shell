@@ -1,6 +1,7 @@
 # Gotcha Shell: companion app plan
 
-Status: draft, 2026-11-11. Nothing here is built yet.
+Status: draft, 2026-11-11. Phase 0 spike built and run on one phone on
+2026-11-12; results in [spike-results.md](spike-results.md).
 
 ## Goal
 
@@ -110,11 +111,13 @@ change settings and memory. So:
   `/dev`, `/proc`, `/sys`, a workspace and an exchange folder. No
   `/system`, `/vendor` or `/apex` until a tool needs them.
 - Rootfs: Ubuntu arm64, zstd tarball, downloaded on first use, checked
-  against a SHA-256 in a signed manifest. The Ubuntu version is decided by
-  the spike (see below).
+  against a SHA-256 in a signed manifest. Ubuntu 24.04: the spike ran 20.04,
+  22.04 and 24.04 under PRoot without problems.
 - DNS: `resolv.conf` is written from the phone's active network at session
   start, not hard-coded.
-- Jobs run under a foreground service.
+- Jobs, and any `run` that may take long, run under a foreground service.
+  Without it the spike's `apt install` was killed after about 7 minutes in
+  the background, taking the whole companion process with it.
 - Licences: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3. Gotcha is
   already GPL-family, and the companion's source is published with its
   releases.
