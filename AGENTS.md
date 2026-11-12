@@ -25,8 +25,8 @@ explicit agreement first.
 - **No `sharedUserId`.**
 - **No storage permission.** Files cross the app boundary only as file
   descriptors passed over Binder.
-- **No new permissions** beyond `INTERNET` and what the foreground service
-  needs.
+- **No new permissions** beyond `INTERNET`, `ACCESS_NETWORK_STATE` (to give
+  the guest the phone's DNS servers) and what the foreground service needs.
 - **No other exported components**, deep links or public entry points.
 - **The interface is one-way.** Nothing here calls into Gotcha or writes to
   its data.

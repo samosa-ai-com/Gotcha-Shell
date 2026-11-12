@@ -45,7 +45,7 @@ class ShellService : Service() {
         rootfs = Rootfs(filesDir)
         runtime = ShellRuntime(this, rootfs)
         runner = CommandRunner(runtime)
-        installer = RootfsInstaller(rootfs, cacheDir)
+        installer = RootfsInstaller(rootfs, cacheDir, runtime::dnsServers)
         work = WorkTracker(onBusy = ::enterForeground, onIdle = ::leaveForeground)
         jobs = JobManager(runtime, File(noBackupFilesDir, "jobs"), work)
         files = FileTransfer(runtime, runner)
@@ -114,7 +114,7 @@ class ShellService : Service() {
             enforceCaller()
             check(rootfs.isReady) { "No rootfs installed" }
             return work.around {
-                RootfsConfig.apply(rootfs.dir)
+                RootfsConfig.apply(rootfs.dir, runtime.dnsServers())
                 runner.execute(
                     listOf("/bin/sh", "-c", "dpkg --configure -a && apt-get -f install -y"),
                     ShellRuntime.Options(env = listOf("DEBIAN_FRONTEND=noninteractive")),

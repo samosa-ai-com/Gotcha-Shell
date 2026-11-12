@@ -1,12 +1,13 @@
 package com.gotcha.shell.runtime
 
 import java.io.File
+import java.nio.file.Files
 
 /** Files the companion owns inside the rootfs. Rewritten on install and repair. */
 object RootfsConfig {
 
-    fun apply(root: File) {
-        writeFresh(File(root, "etc/resolv.conf"), RESOLV_CONF)
+    fun apply(root: File, dnsServers: List<String> = emptyList()) {
+        writeFresh(File(root, "etc/resolv.conf"), resolvConf(dnsServers))
         // apt drops to the _apt user for downloads; under PRoot's fake root
         // that user cannot write the partial directory.
         writeFresh(File(root, "etc/apt/apt.conf.d/99gotcha-shell"), "APT::Sandbox::User \"root\";\n")
@@ -24,11 +25,29 @@ object RootfsConfig {
         File(root, "tmp").apply { mkdirs() }.setWritable(true, false)
     }
 
+    /** Used when the active network reports no DNS servers. */
+    private val FALLBACK_DNS = listOf("1.1.1.1", "8.8.8.8")
+
+    /** glibc reads at most three nameserver lines (MAXNS). */
+    private const val MAX_NAMESERVERS = 3
+
+    /** resolv.conf text for [servers], or for public resolvers when empty. */
+    fun resolvConf(servers: List<String>): String =
+        servers.distinct().ifEmpty { FALLBACK_DNS }.take(MAX_NAMESERVERS)
+            .joinToString("") { "nameserver $it\n" }
+
     /**
-     * Fixed public resolvers. Reading the phone's own DNS servers needs
-     * ACCESS_NETWORK_STATE, which the companion does not hold.
+     * Rewrites resolv.conf when [servers] give different text, so the guest
+     * follows the phone between Wi-Fi and mobile data. Returns true if written.
      */
-    private const val RESOLV_CONF = "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
+    @Synchronized
+    fun refreshDns(root: File, servers: List<String>): Boolean {
+        val file = File(root, "etc/resolv.conf")
+        val text = resolvConf(servers)
+        if (!Files.isSymbolicLink(file.toPath()) && file.isFile && file.readText() == text) return false
+        writeFresh(file, text)
+        return true
+    }
 
     /** Replaces [file], which may be a symlink in the base image (resolv.conf is). */
     private fun writeFresh(file: File, text: String) {
