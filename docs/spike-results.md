@@ -130,8 +130,8 @@ supplementary groups (`sdcard_rw` and others) than the app itself.
 The arm64-only companion installs on the x86_64 Google emulator image
 through its ARM translation layer (`libndk_translation`), but PRoot does not
 run there: `echo hi` produced no output and was killed at the 60 s timeout.
-Under translation PRoot's ptrace sees the host's x86_64 processes, not arm64
-ones. So only the parts that do not start PRoot can be checked on it:
+The likely cause, not confirmed: under translation PRoot's ptrace sees x86_64
+processes, not arm64 ones. So only the parts that do not start PRoot can be checked on it:
 
 - Q1: a bind from a foreground app started the stopped companion in 423 ms.
   This says nothing about MIUI.
