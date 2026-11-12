@@ -1,7 +1,11 @@
 # Gotcha Shell: companion app plan
 
 Status: draft, 2026-11-11. Phase 0 spike built and run on one phone on
-2026-11-12; results in [spike-results.md](spike-results.md).
+2026-11-12; results in [spike-results.md](spike-results.md). Phase 1 built
+on 2026-11-12 and its done condition met on the same phone: as a job, with
+the phone on the home screen, `apt-get install python3 ffmpeg` finished in
+26 minutes, then `python3 -c` and `ffmpeg -version` ran through `run`.
+Interface notes for Gotcha: [interface.md](interface.md).
 
 ## Goal
 
