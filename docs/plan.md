@@ -73,7 +73,8 @@ These make the companion usable only by Gotcha.
    `/storage/emulated/0/Gotcha/`. A companion with storage permission could
    rewrite them. Files cross only as file descriptors that Gotcha hands over.
    The cost: the shell cannot browse `/sdcard`.
-7. **Only `INTERNET`** (for `apt`, `pip`, `npm`), plus what a foreground
+7. **Only `INTERNET`** (for `apt`, `pip`, `npm`) and `ACCESS_NETWORK_STATE`
+   (to read the active network's DNS servers), plus what a foreground
    service needs.
 
 ### The agent is also a path
@@ -117,8 +118,9 @@ change settings and memory. So:
 - Rootfs: Ubuntu arm64, zstd tarball, downloaded on first use, checked
   against a SHA-256 in a signed manifest. Ubuntu 24.04: the spike ran 20.04,
   22.04 and 24.04 under PRoot without problems.
-- DNS: `resolv.conf` is written from the phone's active network at session
-  start, not hard-coded.
+- DNS: `resolv.conf` is written from the phone's active network before
+  every spawn (only when it changed), with 1.1.1.1 and 8.8.8.8 as the
+  fallback when no network reports servers.
 - Jobs, and any `run` that may take long, run under a foreground service.
   Without it the spike's `apt install` was killed after about 7 minutes in
   the background, taking the whole companion process with it.

@@ -1,6 +1,7 @@
 package com.gotcha.shell.runtime
 
 import android.content.Context
+import android.net.ConnectivityManager
 import java.io.File
 
 /**
@@ -26,6 +27,7 @@ class ShellRuntime(private val context: Context, val rootfs: Rootfs) {
     /** Spawns [guestCommand] inside the rootfs. */
     fun spawn(guestCommand: List<String>, options: Options = Options()): SpawnedProcess {
         check(rootfs.isReady) { "No rootfs installed" }
+        RootfsConfig.refreshDns(rootfs.dir, dnsServers())
         val prootTmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val argv = buildList {
             add(File(nativeDir, "libproot.so").absolutePath)
@@ -69,6 +71,17 @@ class ShellRuntime(private val context: Context, val rootfs: Rootfs) {
         ) ?: error("spawn failed")
         val (pid, fd1, fd2) = result
         return SpawnedProcess(pid, fd1, fd2, result.last())
+    }
+
+    /**
+     * DNS servers of the active network; empty when offline or unknown.
+     * Android has no /etc/resolv.conf to bind, and Bionic's resolver is not
+     * reachable from glibc, so the guest gets the addresses written out.
+     */
+    fun dnsServers(): List<String> {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val network = manager.activeNetwork ?: return emptyList()
+        return manager.getLinkProperties(network)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
     }
 }
 

@@ -46,6 +46,13 @@ Defaults: `HOME=/root`, `PATH` (standard Ubuntu), `LANG=C.UTF-8`,
 starting with `PROOT_` or `LD_` are refused. The working directory defaults
 to `/root`.
 
+## DNS
+
+Before each command, session or job starts, the guest's `/etc/resolv.conf`
+is rewritten from the active network's DNS servers if they changed. With no
+network, or none reported, it falls back to 1.1.1.1 and 8.8.8.8. A long job
+keeps the servers it started with.
+
 ## Foreground state
 
 While a `run`, job, session, install, repair or import is in progress, the
@@ -56,6 +63,3 @@ companion goes back to the background when all work has ended.
 ## Limits that are not enforced yet
 
 - No cap on the number of sessions.
-- DNS uses fixed public resolvers (1.1.1.1, 8.8.8.8): reading the phone's
-  DNS servers needs `ACCESS_NETWORK_STATE`, which the companion does not
-  hold.

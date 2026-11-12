@@ -23,8 +23,8 @@ per-call certificate check, not by hiding the app.
 - Signed with the same release keystore as Gotcha. For the spike, debug
   signing on both apps is enough; both use the machine's default debug
   keystore, so their certificates match.
-- No `sharedUserId`. No storage permission. Only `INTERNET` plus what a
-  foreground service needs.
+- No `sharedUserId`. No storage permission. Only `INTERNET`,
+  `ACCESS_NETWORK_STATE` (DNS) and what a foreground service needs.
 - The pty stays inside this app; clients get one end of a socket pair.
 - This repository owns the AIDL files. Gotcha will carry a copy.
 - Licence: AGPL-3.0 (already in `LICENSE`), same family as Gotcha.

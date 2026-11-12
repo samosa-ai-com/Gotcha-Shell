@@ -15,7 +15,11 @@ import java.util.zip.GZIPInputStream
  * pinned in this APK, and unpacks it. The pin travels inside the signed APK,
  * so it is covered by the companion's own signature.
  */
-class RootfsInstaller(private val rootfs: Rootfs, private val cacheDir: File) {
+class RootfsInstaller(
+    private val rootfs: Rootfs,
+    private val cacheDir: File,
+    private val dnsServers: () -> List<String>,
+) {
 
     /** Receives progress; total is -1 when unknown. */
     fun interface Progress {
@@ -45,7 +49,7 @@ class RootfsInstaller(private val rootfs: Rootfs, private val cacheDir: File) {
             tarball.delete()
 
             progress.report("configure", 0, -1)
-            RootfsConfig.apply(staging)
+            RootfsConfig.apply(staging, dnsServers())
             rootfs.delete()
             check(staging.renameTo(rootfs.dir)) { "Could not move the rootfs into place" }
             rootfs.markReady(RELEASE)
