@@ -3,8 +3,23 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+import java.util.Properties
+
 fun stringArray(vararg values: String): String =
     values.joinToString(prefix = "{", postfix = "}") { "\"$it\"" }
+
+// Release signing uses Gotcha's keystore: the signature permission, the
+// caller check and Gotcha's checkSignatures() before binding all require the
+// two apps to carry the same certificate. The values come from the gitignored
+// local.properties (CI writes them there from secrets) and are never logged.
+val signingKeys = listOf("RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+val presentSigningKeys = signingKeys.filter { !localProps.getProperty(it).isNullOrBlank() }
+check(presentSigningKeys.isEmpty() || presentSigningKeys.size == signingKeys.size) {
+    "local.properties sets only some release signing properties; set all of ${signingKeys.joinToString()}"
+}
 
 android {
     namespace = "com.gotcha.shell"
@@ -24,6 +39,17 @@ android {
         ndk.abiFilters += "arm64-v8a"
     }
 
+    signingConfigs {
+        if (presentSigningKeys.isNotEmpty()) {
+            create("release") {
+                storeFile = file(localProps.getProperty("RELEASE_STORE_FILE"))
+                storePassword = localProps.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias = localProps.getProperty("RELEASE_KEY_ALIAS")
+                keyPassword = localProps.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         // Callers allowed to use the service, and the signing certificates
         // (SHA-256) they must carry. Release accepts only Gotcha's release key.
@@ -36,6 +62,11 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // Without the keystore the release APK stays unsigned and cannot be
+            // installed. There is deliberately no fallback to the debug key: a
+            // debug-signed release would be refused by Gotcha anyway, and would
+            // only confuse testers.
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField("String[]", "ALLOWED_CALLERS", stringArray("com.gotcha"))
             buildConfigField("String[]", "PINNED_CERT_SHA256", stringArray(gotchaReleaseCert))
         }
