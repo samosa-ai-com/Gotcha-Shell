@@ -53,6 +53,34 @@ is rewritten from the active network's DNS servers if they changed. With no
 network, or none reported, it falls back to 1.1.1.1 and 8.8.8.8. A long job
 keeps the servers it started with.
 
+## Background processes
+
+What happens when a command starts a child with `&` or `nohup` and the
+shell returns. This is read from the code and PRoot's source (PRoot runs
+without `--kill-on-exit`, and its event loop exits only when it has no
+tracees left); it has not yet been checked on a phone.
+
+- **The command does not return.** PRoot is the process the companion
+  waits for, and it keeps running while any process in the guest does. A
+  `run` therefore blocks until the background child exits or the timeout
+  hits; a job stays `RUNNING` the same way. Output written so far is still
+  readable with `pollJob`.
+- **At the timeout, or on `killJob`, the child dies too.** The companion
+  sends SIGKILL to the process group, and `&` and `nohup` children stay in
+  that group. A `run` then reports `timedOut` and exit 137; a job reports
+  `TIMED_OUT` or `KILLED`.
+- **A child that starts its own session (`setsid`, a daemon that forks
+  away) is not in the group.** It survives the SIGKILL but is no longer
+  traced, so any path it opens afterwards resolves against Android's file
+  system instead of the rootfs. It ends at the latest when Android stops the companion.
+- **Nothing survives the companion process.** Jobs are not restarted after
+  the companion is killed.
+
+So a model should not start a process with `&` and expect the command to
+return: either run it as a job and poll it, or wait for it in the same
+command. Whether background processes should outlive their command is an
+open decision.
+
 ## Foreground state
 
 While a `run`, job, session, install, repair or import is in progress, the
