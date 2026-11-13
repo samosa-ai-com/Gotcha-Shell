@@ -140,11 +140,40 @@ change settings and memory. So:
 - `<queries>` entry for `com.gotcha.shell` in the manifest.
 - Settings → Linux shell: install, status, disk use, Repair, Reset,
   Uninstall. The Termux setup page stays as a fallback section.
-- `update.json` gains a `shell` entry (URL, version, sha256). Gotcha refuses
-  an incompatible interface version, and detects a wiped rootfs (the user
+- Gotcha does not download or install the companion (see "Distribution").
+  It detects `com.gotcha.shell` once it is on the phone, refuses an
+  incompatible interface version, and detects a wiped rootfs (the user
   cleared the companion's data) and offers to reinstall.
 - Terminal screen built on Termux's Apache-2.0 `terminal-emulator` and
   `terminal-view` libraries.
+
+## Distribution
+
+Decided 2026-11-13.
+
+- **The companion is private.** This repository stays private and the APK is
+  not published anywhere public: not in Gotcha's APK, not on a public
+  release page, not in `update.json`.
+- **For now, testers install the APK by hand.** Each release is a signed
+  APK attached to a release in this private repository. Gotcha does not
+  download it. Gotcha only looks for the installed app `com.gotcha.shell`,
+  checks its certificate, and uses it when it is there.
+- **Later, a Pro subscription gates it.** Gotcha has no subscription or
+  entitlement system yet. When it does, Gotcha's backend will check the
+  signed-in user's subscription and hand out a short-lived download link,
+  and Gotcha will check the entitlement before binding. A stronger form, a
+  signed licence that the companion verifies itself, would be an additive
+  change to the Binder interface.
+- **Secrecy is not the protection.** Anyone who has the APK can decompile
+  it. What stops other apps using the service is the signature permission
+  and the caller certificate check.
+- **Licences.** PRoot (GPL-2.0) and talloc (LGPL-3.0) ship inside the APK
+  as a separate executable. Whoever receives the APK, testers included, is
+  entitled to the source of those two parts as built, with local changes.
+  Keeping the companion's own code private and charging for it are both
+  compatible with that, subject to legal review. The repository's
+  `LICENSE` file is AGPL-3.0 today, which does not fit a private,
+  proprietary app; the user decides its replacement.
 
 ## Phases
 
@@ -156,10 +185,10 @@ risk is there, and its results shape the interface.
 | 0. Spike (about 1 week) | Companion with PRoot, a small rootfs, the bound service, and a test client signed with the same key | The spike questions below are answered on both test phones |
 | 1. Runtime | Rootfs install and repair, `run`, jobs, file transfer | `apt install python3 ffmpeg` and `python3 -c` work through the test client |
 | 2. Gotcha refactor | `ShellBackend` with Termux only; no behaviour change. Can overlap the end of phase 1 | Existing Termux tests pass unchanged |
-| 3. Integration | `CompanionShellBackend`, settings page, `update.json`, skills, untrusted-output handling | Termux tool tests pass against the companion |
+| 3. Integration | `CompanionShellBackend`, settings page, skills, untrusted-output handling; a signed private release of the companion | Termux tool tests pass against the companion |
 | 4. Terminal screen | Interactive pty in Gotcha | vim and htop render; resize works; session survives rotation |
 | 5. Hardening | Caller-check audit, limits, crash recovery, docs | Security review and the tests below pass |
-| 6. Rollout | Companion is the default; Termux stays as fallback for 1–2 releases | Decision on removing the Termux backend |
+| 6. Rollout | Subscription-gated download of the companion; companion is the default; Termux stays as fallback for 1–2 releases | Decision on removing the Termux backend |
 
 ### Questions the spike must answer
 
@@ -204,8 +233,9 @@ risk is there, and its results shape the interface.
 - **ARM64 only.** No 32-bit phones. Gotcha's CI emulators are x86_64, so
   companion end-to-end tests run on real phones unless an x86_64 PRoot and
   rootfs are also built.
-- **Two installs.** The user still installs a second APK, though Gotcha
-  drives it.
+- **Two installs.** The user installs a second APK. Until the subscription
+  download exists, that is a manual install, and Gotcha cannot update the
+  companion: a tester with an old companion has to be sent a new one.
 
 ## Open decisions
 
@@ -218,3 +248,5 @@ risk is there, and its results shape the interface.
    companion build with it bundled?
 5. Should the shell get any shared-storage access at all (for example one
    folder outside `Gotcha/`), or stay file-descriptor only?
+6. Licence for the companion's own code, replacing the AGPL-3.0 `LICENSE`
+   file, and where the PRoot and talloc sources are offered to recipients.
