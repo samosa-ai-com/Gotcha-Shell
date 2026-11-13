@@ -1,0 +1,236 @@
+name: Release
+
+# Builds the signed companion APK for a version tag (v0.1.0, ...) and attaches
+# it, with its SHA-256, to a release in this repository. The repository is
+# private, so the release is too: testers are given the APK by hand, and
+# nothing here publishes it anywhere else (see "Distribution" in
+# docs/plan.md). The tag must match versionName in app/build.gradle.kts and
+# point at a commit on main.
+#
+# Needs these repository secrets (the same values as Gotcha's release, because
+# the two apps must share a signing certificate):
+#   RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS,
+#   RELEASE_KEY_PASSWORD
+# and this repository variable:
+#   RELEASE_CERT_SHA256  (the expected signing certificate SHA-256)
+on:
+  push:
+    tags: ["v*"]
+  # Builds and verifies the APK without creating a release. The APK is kept
+  # as a short-lived workflow artifact, visible only to repository members.
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      APK: app/build/outputs/apk/release/app-release.apk
+      # What testers end up with after downloading. The Gradle output name is
+      # left alone so local builds and docs keep pointing at the same path.
+      PUBLISHED_APK_NAME: Gotcha-Shell.apk
+      NDK_VERSION: "28.2.13676358"
+      CMAKE_VERSION: "3.22.1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # main's history, to check the tag is on it.
+          fetch-depth: 0
+          # PRoot and libandroid-shmem are submodules; the release has to be
+          # built from (and traceable to) the exact commits recorded here.
+          submodules: recursive
+
+      - name: Refuse to publish from a public repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VISIBILITY=$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)
+          if [ "$VISIBILITY" != "PRIVATE" ]; then
+            echo "::error::Repository visibility is $VISIBILITY. The companion APK is only released from a private repository."
+            exit 1
+          fi
+
+      - name: Read version
+        id: version
+        run: |
+          NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          if [ -z "$NAME" ] || [ -z "$CODE" ]; then
+            echo "::error::Could not read versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "$GITHUB_REF_NAME" != "v$NAME" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match versionName $NAME"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Tag $GITHUB_REF_NAME does not point at a commit on main"
+              exit 1
+            fi
+          fi
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+        run: |
+          # The section under "## <versionName> ..." up to the next "## " heading.
+          awk -v v="$NAME" '
+            /^## / { if (found) exit; if (index($0, "## " v " ") == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if ! grep -q '[^[:space:]]' release_notes.md; then
+            echo "::error::CHANGELOG.md has no section for $NAME"
+            exit 1
+          fi
+          {
+            echo
+            echo "### Third-party sources in this build"
+            echo
+            echo "Built from commit \`$(git rev-parse --short HEAD)\` of this repository."
+            echo "PRoot (GPL-2.0) and talloc (LGPL-3.0-or-later) are built from \`third_party/\` with the CMake files in \`app/src/main/cpp/\`; local changes are listed in \`third_party/README.md\`."
+            echo
+            git submodule status --recursive | sed 's/^[ +-]*\([0-9a-f]*\) \(.*\)$/- `\2` at `\1`/'
+          } >> release_notes.md
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
+
+      - name: Configure release signing
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          # local.properties is gitignored and absent in a fresh checkout;
+          # app/build.gradle.kts reads the signing config from it.
+          {
+            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+          } >> local.properties
+
+      - name: Check and build
+        run: ./gradlew detekt lintRelease testDebugUnitTest :app:assembleRelease --stacktrace
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore" local.properties
+
+      - name: Verify the release APK
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+          NAME: ${{ steps.version.outputs.name }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)
+
+          if [ -z "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Repository variable RELEASE_CERT_SHA256 is not set"
+            exit 1
+          fi
+
+          # The signature permission, the service's caller check and Gotcha's
+          # checkSignatures() all need this exact certificate.
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK")
+          echo "$CERTS"
+          ACTUAL=$(printf '%s\n' "$CERTS" \
+            | sed -n 's/.*certificate SHA-256 digest: *\([0-9a-fA-F]\{64\}\).*/\1/p' \
+            | head -n1 | tr 'A-Z' 'a-z')
+          EXPECTED=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-Z' 'a-z')
+          if [ -z "$ACTUAL" ] || [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::APK signed with the wrong key. Expected $EXPECTED, got ${ACTUAL:-nothing}"
+            exit 1
+          fi
+
+          BADGING=$("$AAPT2" dump badging "$APK")
+          if ! printf '%s\n' "$BADGING" | grep -q "package: name='com.gotcha.shell' versionCode='$CODE' versionName='$NAME'"; then
+            echo "::error::APK package or version does not match app/build.gradle.kts"
+            exit 1
+          fi
+          if "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" | grep -q 'debuggable.*=true'; then
+            echo "::error::APK is marked debuggable"
+            exit 1
+          fi
+          for lib in libproot.so libprootloader.so libtalloc.so libandroid-shmem.so libshellspawn.so; do
+            if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
+              echo "::error::APK is missing lib/arm64-v8a/$lib"
+              exit 1
+            fi
+          done
+
+          # A release build accepts only Gotcha with the release certificate.
+          # The test client's package and the debug certificate belong to the
+          # debug build type and must not reach the release dex.
+          DEXDIR=$(mktemp -d)
+          unzip -o -q "$APK" 'classes*.dex' -d "$DEXDIR"
+          for forbidden in com.gotcha.shell.testclient a1f5f254283cb7e4e4d167503fe645adb7fcda1d319865e46cfa21b57da04d91; do
+            if grep -qa "$forbidden" "$DEXDIR"/classes*.dex; then
+              echo "::error::Release dex contains '$forbidden', which only the debug build may accept"
+              exit 1
+            fi
+          done
+          rm -rf "$DEXDIR"
+
+          cp "$APK" "$PUBLISHED_APK_NAME"
+          sha256sum "$PUBLISHED_APK_NAME" > "$PUBLISHED_APK_NAME.sha256"
+          {
+            echo "### Gotcha Shell $NAME (versionCode $CODE)"
+            echo
+            echo "- APK SHA-256: \`$(cut -d' ' -f1 "$PUBLISHED_APK_NAME.sha256")\`"
+            echo "- Certificate SHA-256: \`$ACTUAL\`"
+            echo "- Commit: \`$(git rev-parse --short HEAD)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the APK of a manual run
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gotcha-Shell-${{ steps.version.outputs.name }}-dry-run
+          path: |
+            ${{ env.PUBLISHED_APK_NAME }}
+            ${{ env.PUBLISHED_APK_NAME }}.sha256
+            release_notes.md
+          retention-days: 3
+
+      - name: Create the private release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Fails rather than overwrites if the release already exists.
+          gh release create "$GITHUB_REF_NAME" \
+            "$PUBLISHED_APK_NAME" "$PUBLISHED_APK_NAME.sha256" \
+            --verify-tag \
+            --title "Gotcha Shell $GITHUB_REF_NAME" \
+            --notes-file release_notes.md

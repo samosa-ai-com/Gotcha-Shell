@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.1.0 (versionCode 2) - 2026-11-13
+
+First signed release, for testers who install the APK by hand. Binder
+interface version 2. Signed with the same key as Gotcha (certificate SHA-256
+`995ce4ebded0512b93bb558aa89ad0ee37e2220adbc82c8d1a1b26762482063b`); a
+release build accepts calls only from `com.gotcha` carrying that
+certificate.
+
+### App
+
+- Installs an Ubuntu 24.04.5 base rootfs, checked against a pinned SHA-256,
+  and runs commands in it through PRoot.
+- The guest gets the DNS servers of the phone's active network.
+- Release builds are signed with Gotcha's keystore. Without the keystore
+  the release APK stays unsigned; it never falls back to the debug key.
+
 ### Binder interface
 
 - Interface version 2 (Phase 1). Replaces the spike interface, which Gotcha
