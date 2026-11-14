@@ -5,6 +5,11 @@ session working in this repository. Read `AGENTS.md` first; its rules apply
 to everything below. `docs/plan.md` has a new "Distribution" section that
 records the decisions this note relies on.
 
+> Update 2026-11-14: two decisions below have changed. Gotcha will download
+> and install the companion for Pro users, and Gotcha does the Pro check.
+> The companion still gets no licence or entitlement code. See "Pro access"
+> and "Distribution" in `docs/plan.md`.
+
 ## What is wanted
 
 A properly signed release build of Gotcha Shell, version `0.1.0`, kept
