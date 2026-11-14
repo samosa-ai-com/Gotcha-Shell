@@ -22,14 +22,10 @@
         android:theme="@android:style/Theme.DeviceDefault"
         tools:targetApi="28">
 
-        <activity
-            android:name=".MainActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+        <!-- No activity on purpose. Gotcha drives everything, so there is
+             nothing to open, and an app that declares no launcher activity
+             gets no icon in the app drawer. It is still listed in
+             Settings > Apps, where it can be uninstalled. -->
 
         <!-- Exported only to holders of the signature permission; every call
              is checked again in CallerCheck. -->
