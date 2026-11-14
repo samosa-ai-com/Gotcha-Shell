@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### App
+
+- No launcher icon. The "Managed by Gotcha" screen is gone, and with it the
+  app's entry in the app drawer; Gotcha is the only way in. The app is still
+  listed in Settings → Apps.
+
 ## 0.1.0 (versionCode 2) - 2026-11-13
 
 First signed release, for testers who install the APK by hand. Binder
