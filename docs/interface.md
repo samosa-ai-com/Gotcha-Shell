@@ -31,7 +31,7 @@ means the companion process died; jobs and sessions are then gone.
 | `run` | `/bin/sh -c cmd`, blocking. Default timeout 60 s, at most 1 h. 32 KB kept per stream; `truncated` says more was written. A timeout kills the whole process group and reports exit 137. |
 | `openSession` | `bash -l` on a pty. Read and write the returned socket; closing it hangs up the shell. Counts toward the session cap. `TERM` is `xterm-256color`; the terminal emulator on Gotcha's side must match it. |
 | `openSessionHandle` | Version 3. Like `openSession`, and returns a `SessionHandle` (`sessionId`, `socket`). At most 4 open sessions in total, `openSession` ones included; the next open throws `IllegalStateException("Too many sessions (limit 4)")`. Gotcha matches on the "Too many sessions" prefix. A session that ends (`exit` in the shell, the socket closed, `closeSession`) frees its slot at once. |
-| `resizeSession` | Version 3. Sets the pty's window size (rows and columns clamped to 1..1000); the shell gets SIGWINCH. Returns false when the id is unknown or the session ended. Resize is a Binder call, not a control message on the socket, because the socket carries raw terminal bytes that a program in the shell could also produce. |
+| `resizeSession` | Version 3. Sets the pty's window size (rows and columns clamped to 1..1000, here and in the open calls); the shell gets SIGWINCH. Returns false when the id is unknown or the session ended. Resize is a Binder call, not a control message on the socket, because the socket carries raw terminal bytes that a program in the shell could also produce. |
 | `closeSession` | Version 3. Hangs up the session (SIGHUP to its process group, then the socket is shut down). Returns false when the id is unknown; calling it again after a close returns false. |
 | `install` | Blocking, a minute or so. Progress phases: `download`, `verify`, `extract`, `configure`. Returns null on success or an error message. Replaces an existing rootfs and kills running jobs and sessions. |
 | `repair` | Rewrites the companion's files in the rootfs, then `dpkg --configure -a && apt-get -f install -y`. Use it after the companion was killed during a package install. |
@@ -89,7 +89,12 @@ open decision.
 Session ids are random UUIDs, valid until the session ends; an id is never
 reused. Every call that takes an id goes through the caller check like any
 other. Sessions do not survive the death of Gotcha's process: the socket
-closes and the shell is hung up. There is no reattach. A session lives in
+closes and the shell is hung up. There is no reattach.
+
+A session is tied to its id and nothing else: the companion does not record
+which caller opened it. That is enough in a release build, where only
+`com.gotcha` passes the caller check. A debug build also accepts the debug
+certificate, so there the test client could close Gotcha's sessions. A session lives in
 the companion's memory, so a companion restart ends it too.
 
 ## Foreground state
@@ -98,6 +103,3 @@ While a `run`, job, session, install, repair or import is in progress, the
 companion keeps itself started and in the foreground, with a notification.
 Without that, the spike saw Android kill a busy PRoot within minutes. The
 companion goes back to the background when all work has ended.
-
-## Limits that are not enforced yet
-
