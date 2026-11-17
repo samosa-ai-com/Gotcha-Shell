@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Interface (version 3, additive)
+
+- New `IShellService` methods, appended at the end: `openSessionHandle(rows,
+  cols)`, `resizeSession(sessionId, rows, cols)`, `closeSession(sessionId)`.
+- New parcelable `SessionHandle` (`sessionId`, `socket`).
+- `ShellInfo` gains `sessionCount` and `maxSessions` at the end.
+- The doc comment on `openSession` now mentions the cap; its signature is
+  unchanged.
+
+### App
+
+- Sessions are capped at 4 (`openSession` included); the next open throws
+  `IllegalStateException("Too many sessions (limit 4)")`.
+- `reset` and `install` hang up open sessions first.
+
 ## 0.1.1 (versionCode 3) - 2026-11-17
 
 ### App
