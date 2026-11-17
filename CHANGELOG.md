@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (versionCode 4) - 2026-11-17, Binder interface version 3
 
 ### Interface (version 3, additive)
 
