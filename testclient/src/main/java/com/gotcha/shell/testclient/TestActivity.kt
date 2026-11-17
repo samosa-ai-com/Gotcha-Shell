@@ -25,6 +25,7 @@ import kotlin.concurrent.thread
  * also kill_after); install; repair; reset; import (path, text);
  * export (path); session (measures keystroke echo latency); resize
  * (stty size, resize, stty size; optional tui, e.g. vim or htop);
+ * session_hold (opens one and keeps it, hold_ms; kill this process to test cleanup);
  * session_cap (opens sessions to the cap, frees one, opens again). Results go to
  * the screen and to logcat under the tag ShellTest.
  */

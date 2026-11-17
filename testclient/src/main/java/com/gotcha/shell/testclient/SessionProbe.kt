@@ -7,6 +7,16 @@ import java.io.InputStream
 /** Opens a pty session and measures keystroke echo latency. */
 class SessionProbe(private val service: IShellService, private val log: (String) -> Unit) {
 
+    /** Runs the session action named [action] ("session", "resize", "session_hold" or "session_cap"). */
+    fun perform(action: String, intent: android.content.Intent) {
+        when (action) {
+            "session" -> run()
+            "resize" -> resize(intent.getStringExtra("tui"))
+            "session_hold" -> hold(intent.getLongExtra("hold_ms", HOLD_MS))
+            else -> cap()
+        }
+    }
+
     /** Opens a pty session and times single keystrokes until bash echoes them. */
     fun run() {
         val pfd = service.openSession(ROWS, COLS)
@@ -47,21 +57,33 @@ class SessionProbe(private val service: IShellService, private val log: (String)
             out.write("$tui\n".toByteArray())
             out.flush()
             Thread.sleep(TUI_MS)
-            // Quit vim (:q!) or htop (q); drain what was drawn up to that point.
             val drawn = StringBuilder()
             while (input.available() > 0) {
                 val buf = ByteArray(input.available())
                 drawn.append(String(buf, 0, input.read(buf)))
             }
-            log("$tui drew ${drawn.length} bytes: " + drawn.take(PROMPT_TAIL).toString().replace("\u001b", "<ESC>"))
-            out.write("\u001b:q!\nq".toByteArray())
+            log("$tui drew ${drawn.length} bytes, alternate screen: ${drawn.contains("\u001b[?1049h")}")
+            // Quit vim with :q!, anything else (htop, top) with q, and check
+            // that the program left the alternate screen, which means it
+            // accepted the key and the shell is back.
+            out.write((if (tui == "vim") "\u001b:q!\n" else "q").toByteArray())
             out.flush()
+            val tail = readUntil(input) { it.contains("\u001b[?1049l") }
+            log("$tui accepted the quit key: ${tail.contains("\u001b[?1049l")}")
         }
         log("closeSession -> ${service.closeSession(handle.sessionId)}")
         log("closeSession again -> ${service.closeSession(handle.sessionId)}")
         log("resizeSession after close -> ${service.resizeSession(handle.sessionId, ROWS, COLS)}")
         input.close()
         out.close()
+    }
+
+    /** Opens a session and keeps it open for [ms], so the test can kill this process meanwhile. */
+    fun hold(ms: Long) {
+        val handle = service.openSessionHandle(ROWS, COLS)
+        log("holding ${handle.sessionId}, sessions=${service.info.sessionCount}")
+        Thread.sleep(ms)
+        service.closeSession(handle.sessionId)
     }
 
     /** Opens sessions until the cap refuses one, then frees a slot and opens again. */
@@ -105,6 +127,7 @@ class SessionProbe(private val service: IShellService, private val log: (String)
         const val RESIZED_ROWS = 40
         const val RESIZED_COLS = 132
         const val TUI_MS = 1500L
+        const val HOLD_MS = 60_000L
         const val KEYSTROKES = 20
         const val NANOS_PER_MS = 1_000_000L
         const val BUFFER = 4096
