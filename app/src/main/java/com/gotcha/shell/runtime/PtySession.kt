@@ -24,9 +24,7 @@ class PtySession private constructor(
     @Synchronized
     override fun resize(rows: Int, cols: Int): Boolean {
         if (closed) return false
-        val r = rows.coerceIn(1, MAX_DIMENSION)
-        val c = cols.coerceIn(1, MAX_DIMENSION)
-        return NativeSpawn.setWindowSize(master.fd, r, c) == 0
+        return NativeSpawn.setWindowSize(master.fd, WindowSize.clamp(rows), WindowSize.clamp(cols)) == 0
     }
 
     private fun start() {
@@ -76,7 +74,6 @@ class PtySession private constructor(
     companion object {
         private const val BUFFER = 8192
         private const val SIGHUP = 1
-        private const val MAX_DIMENSION = 1000
 
         /** A started session and the client's end of its socket. */
         class Opened(val session: PtySession, val socket: ParcelFileDescriptor)
@@ -88,7 +85,7 @@ class PtySession private constructor(
         fun open(runtime: ShellRuntime, rows: Int, cols: Int, onClose: () -> Unit): Opened {
             val proc = runtime.spawn(
                 listOf("/bin/bash", "-l"),
-                ShellRuntime.Options(rows = rows.coerceAtLeast(1), cols = cols),
+                ShellRuntime.Options(rows = WindowSize.clamp(rows), cols = WindowSize.clamp(cols)),
             )
             val pair = ParcelFileDescriptor.createSocketPair()
             val session = PtySession(proc.pid, ParcelFileDescriptor.adoptFd(proc.fd1), pair[0], onClose)

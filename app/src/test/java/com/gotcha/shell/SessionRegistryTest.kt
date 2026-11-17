@@ -2,12 +2,17 @@ package com.gotcha.shell
 
 import com.gotcha.shell.runtime.ManagedSession
 import com.gotcha.shell.runtime.SessionRegistry
+import com.gotcha.shell.runtime.WindowSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class SessionRegistryTest {
     private class Fake(private val onEnded: () -> Unit) : ManagedSession {
@@ -111,5 +116,87 @@ class SessionRegistryTest {
         val (b, _) = open()
         assertNotEquals(a, b)
         java.util.UUID.fromString(a)
+    }
+
+    @Test fun `concurrent opens never exceed the cap`() {
+        val big = SessionRegistry<Fake>(max = 4)
+        val threads = 32
+        val start = CountDownLatch(1)
+        val opened = AtomicInteger()
+        val refused = AtomicInteger()
+        val pool = Executors.newFixedThreadPool(threads)
+        repeat(threads) {
+            pool.execute {
+                start.await()
+                try {
+                    big.open { _, onEnded ->
+                        Thread.sleep(20)
+                        Fake(onEnded).let { it to it }
+                    }
+                    opened.incrementAndGet()
+                } catch (_: IllegalStateException) {
+                    refused.incrementAndGet()
+                }
+            }
+        }
+        start.countDown()
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+        assertEquals(4, opened.get())
+        assertEquals(threads - 4, refused.get())
+        assertEquals(4, big.count)
+    }
+
+    @Test fun `a slow spawn does not block count, resize or close`() {
+        val (id, fake) = open()
+        val inFactory = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val opener = Thread {
+            registry.open { _, onEnded ->
+                inFactory.countDown()
+                release.await()
+                Fake(onEnded).let { it to it }
+            }
+        }
+        opener.start()
+        assertTrue(inFactory.await(5, TimeUnit.SECONDS))
+        val done = CountDownLatch(1)
+        Thread {
+            assertEquals(1, registry.count)
+            assertTrue(registry.resize(id, 5, 5))
+            assertEquals(5 to 5, fake.size)
+            assertTrue(registry.close(id))
+            done.countDown()
+        }.start()
+        assertTrue("registry blocked during a spawn", done.await(2, TimeUnit.SECONDS))
+        release.countDown()
+        opener.join(5000)
+        assertEquals(1, registry.count)
+    }
+
+    @Test fun `a slot reserved by a slow spawn counts against the cap`() {
+        open()
+        val inFactory = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val opener = Thread {
+            registry.open { _, onEnded ->
+                inFactory.countDown()
+                release.await()
+                Fake(onEnded).let { it to it }
+            }
+        }
+        opener.start()
+        assertTrue(inFactory.await(5, TimeUnit.SECONDS))
+        assertThrows(IllegalStateException::class.java) { open() }
+        release.countDown()
+        opener.join(5000)
+        assertEquals(2, registry.count)
+    }
+
+    @Test fun `window sizes are clamped`() {
+        assertEquals(1, WindowSize.clamp(0))
+        assertEquals(1, WindowSize.clamp(-5))
+        assertEquals(80, WindowSize.clamp(80))
+        assertEquals(WindowSize.MAX, WindowSize.clamp(70000))
     }
 }
