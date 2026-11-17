@@ -18,8 +18,14 @@ class PtySession private constructor(
     private val master: ParcelFileDescriptor,
     private val local: ParcelFileDescriptor,
     private val onClose: () -> Unit,
-) {
+) : ManagedSession {
     @Volatile private var closed = false
+
+    @Synchronized
+    override fun resize(rows: Int, cols: Int): Boolean {
+        if (closed) return false
+        return NativeSpawn.setWindowSize(master.fd, WindowSize.clamp(rows), WindowSize.clamp(cols)) == 0
+    }
 
     private fun start() {
         val ptyIn = ParcelFileDescriptor.AutoCloseInputStream(master.dup())
@@ -53,7 +59,7 @@ class PtySession private constructor(
     }
 
     @Synchronized
-    fun close() {
+    override fun close() {
         if (closed) return
         closed = true
         NativeSpawn.kill(pid, SIGHUP)
@@ -69,18 +75,22 @@ class PtySession private constructor(
         private const val BUFFER = 8192
         private const val SIGHUP = 1
 
+        /** A started session and the client's end of its socket. */
+        class Opened(val session: PtySession, val socket: ParcelFileDescriptor)
+
         /**
-         * Starts a login shell and returns the client's end of the socket.
-         * [onClose] runs once when the session ends from either side.
+         * Starts a login shell. [onClose] runs once when the session ends
+         * from either side; it does not run if this throws.
          */
-        fun open(runtime: ShellRuntime, rows: Int, cols: Int, onClose: () -> Unit): ParcelFileDescriptor {
+        fun open(runtime: ShellRuntime, rows: Int, cols: Int, onClose: () -> Unit): Opened {
             val proc = runtime.spawn(
                 listOf("/bin/bash", "-l"),
-                ShellRuntime.Options(rows = rows.coerceAtLeast(1), cols = cols),
+                ShellRuntime.Options(rows = WindowSize.clamp(rows), cols = WindowSize.clamp(cols)),
             )
             val pair = ParcelFileDescriptor.createSocketPair()
-            PtySession(proc.pid, ParcelFileDescriptor.adoptFd(proc.fd1), pair[0], onClose).start()
-            return pair[1]
+            val session = PtySession(proc.pid, ParcelFileDescriptor.adoptFd(proc.fd1), pair[0], onClose)
+            session.start()
+            return Opened(session, pair[1])
         }
     }
 }
