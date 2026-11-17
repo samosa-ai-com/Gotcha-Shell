@@ -29,10 +29,13 @@ means the companion process died; jobs and sessions are then gone.
 |---|---|
 | `getInfo` | Cheap. `dataBytes` covers the whole companion, rootfs included. |
 | `run` | `/bin/sh -c cmd`, blocking. Default timeout 60 s, at most 1 h. 32 KB kept per stream; `truncated` says more was written. A timeout kills the whole process group and reports exit 137. |
-| `openSession` | `bash -l` on a pty. Read and write the returned socket; closing it hangs up the shell. No resize yet (Phase 4). |
-| `install` | Blocking, a minute or so. Progress phases: `download`, `verify`, `extract`, `configure`. Returns null on success or an error message. Replaces an existing rootfs and kills running jobs. |
+| `openSession` | `bash -l` on a pty. Read and write the returned socket; closing it hangs up the shell. Counts toward the session cap. `TERM` is `xterm-256color`; the terminal emulator on Gotcha's side must match it. |
+| `openSessionHandle` | Version 3. Like `openSession`, and returns a `SessionHandle` (`sessionId`, `socket`). At most 4 open sessions in total, `openSession` ones included; the next open throws `IllegalStateException("Too many sessions (limit 4)")`. Gotcha matches on the "Too many sessions" prefix. A session that ends (`exit` in the shell, the socket closed, `closeSession`) frees its slot at once. |
+| `resizeSession` | Version 3. Sets the pty's window size (rows and columns clamped to 1..1000); the shell gets SIGWINCH. Returns false when the id is unknown or the session ended. Resize is a Binder call, not a control message on the socket, because the socket carries raw terminal bytes that a program in the shell could also produce. |
+| `closeSession` | Version 3. Hangs up the session (SIGHUP to its process group, then the socket is shut down). Returns false when the id is unknown; calling it again after a close returns false. |
+| `install` | Blocking, a minute or so. Progress phases: `download`, `verify`, `extract`, `configure`. Returns null on success or an error message. Replaces an existing rootfs and kills running jobs and sessions. |
 | `repair` | Rewrites the companion's files in the rootfs, then `dpkg --configure -a && apt-get -f install -y`. Use it after the companion was killed during a package install. |
-| `reset` | Kills jobs and deletes the rootfs. Refused while installing. |
+| `reset` | Kills jobs and sessions and deletes the rootfs. Refused while installing. |
 | `startJob` | At most 4 running jobs. Default and maximum timeout 24 h. |
 | `pollJob` | Returns up to 32 KB per stream from the given offsets, cut at a UTF-8 character boundary; pass the returned offsets next time. When `state` is no longer `RUNNING` and a poll returns no new output, the job is fully read. `UNKNOWN` means the id is not known, for example after a companion restart. The 16 finished jobs most recently ended are kept. |
 | `killJob` | SIGKILL to the job's process group. |
@@ -81,6 +84,14 @@ return: either run it as a job and poll it, or wait for it in the same
 command. Whether background processes should outlive their command is an
 open decision.
 
+## Sessions
+
+Session ids are random UUIDs, valid until the session ends; an id is never
+reused. Every call that takes an id goes through the caller check like any
+other. Sessions do not survive the death of Gotcha's process: the socket
+closes and the shell is hung up. There is no reattach. A session lives in
+the companion's memory, so a companion restart ends it too.
+
 ## Foreground state
 
 While a `run`, job, session, install, repair or import is in progress, the
@@ -90,4 +101,3 @@ companion goes back to the background when all work has ended.
 
 ## Limits that are not enforced yet
 
-- No cap on the number of sessions.
