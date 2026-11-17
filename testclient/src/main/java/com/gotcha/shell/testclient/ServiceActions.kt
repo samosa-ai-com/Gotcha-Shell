@@ -23,14 +23,16 @@ class ServiceActions(private val service: IShellService, private val log: (Strin
             "job" -> job(intent)
             "import" -> import(intent)
             "export" -> export(intent)
-            "session" -> SessionProbe(service, log).run()
+            "session", "resize", "session_hold", "session_reinstall", "session_reset", "session_cap",
+            -> SessionProbe(service, log).perform(action, intent)
             else -> log("unknown action $action")
         }
     }
 
     private fun info() = service.info.let {
         log("info: version=${it.interfaceVersion} ready=${it.rootfsReady} release=${it.rootfsRelease} " +
-            "installing=${it.installing} dataBytes=${it.dataBytes} runningJobs=${it.runningJobs}")
+            "installing=${it.installing} dataBytes=${it.dataBytes} runningJobs=${it.runningJobs} " +
+            "sessions=${it.sessionCount}/${it.maxSessions}")
     }
 
     private fun run(intent: Intent) {
