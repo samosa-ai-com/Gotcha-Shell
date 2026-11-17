@@ -19,6 +19,7 @@ import com.gotcha.shell.runtime.PtySession
 import com.gotcha.shell.runtime.Rootfs
 import com.gotcha.shell.runtime.RootfsConfig
 import com.gotcha.shell.runtime.RootfsInstaller
+import com.gotcha.shell.runtime.SessionRegistry
 import com.gotcha.shell.runtime.ShellRuntime
 import com.gotcha.shell.runtime.WorkTracker
 import java.io.File
@@ -38,6 +39,7 @@ class ShellService : Service() {
     private lateinit var jobs: JobManager
     private lateinit var files: FileTransfer
     private lateinit var work: WorkTracker
+    private val sessions = SessionRegistry<PtySession>()
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +71,8 @@ class ShellService : Service() {
                 installing = installer.isInstalling
                 dataBytes = dataBytes()
                 runningJobs = jobs.runningCount
+                sessionCount = sessions.count
+                maxSessions = sessions.max
             }
         }
 
@@ -79,19 +83,34 @@ class ShellService : Service() {
 
         override fun openSession(rows: Int, cols: Int): ParcelFileDescriptor {
             enforceCaller()
-            work.begin()
-            return try {
-                PtySession.open(runtime, rows, cols, onClose = work::end)
-            } catch (e: IllegalStateException) {
-                work.end()
-                throw e
+            return openPtySession(rows, cols).second
+        }
+
+        override fun openSessionHandle(rows: Int, cols: Int): SessionHandle {
+            enforceCaller()
+            val (id, socket) = openPtySession(rows, cols)
+            return SessionHandle().apply {
+                sessionId = id
+                this.socket = socket
             }
+        }
+
+        override fun resizeSession(sessionId: String, rows: Int, cols: Int): Boolean {
+            enforceCaller()
+            return sessions.resize(sessionId, rows, cols)
+        }
+
+        override fun closeSession(sessionId: String): Boolean {
+            enforceCaller()
+            return sessions.close(sessionId)
         }
 
         override fun install(callback: IInstallCallback?): String? {
             enforceCaller()
             return work.around {
                 try {
+                    // A session must not outlive the rootfs it runs in.
+                    sessions.closeAll()
                     jobs.killAll()
                     installer.install { phase, done, total ->
                         // A client that went away must not stop the install.
@@ -126,6 +145,7 @@ class ShellService : Service() {
         override fun reset() {
             enforceCaller()
             check(!installer.isInstalling) { "Install in progress" }
+            sessions.closeAll()
             jobs.killAll()
             rootfs.delete()
         }
@@ -153,6 +173,28 @@ class ShellService : Service() {
         override fun exportFile(guestPath: String): ParcelFileDescriptor? {
             enforceCaller()
             return files.export(guestPath)
+        }
+    }
+
+    /**
+     * Opens a session under the cap. work.begin() is paired with exactly one
+     * work.end(): from the session's onClose, or here when no session starts.
+     */
+    private fun openPtySession(rows: Int, cols: Int): Pair<String, ParcelFileDescriptor> {
+        work.begin()
+        var started = false
+        try {
+            val (id, opened) = sessions.open { _, onEnded ->
+                val opened = PtySession.open(runtime, rows, cols) {
+                    onEnded()
+                    work.end()
+                }
+                started = true
+                opened.session to opened
+            }
+            return id to opened.socket
+        } finally {
+            if (!started) work.end()
         }
     }
 
@@ -190,7 +232,7 @@ class ShellService : Service() {
     }
 
     companion object {
-        const val INTERFACE_VERSION = 2
+        const val INTERFACE_VERSION = 3
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL = "shell"
         private const val REPAIR_TIMEOUT_S = 60 * 60
