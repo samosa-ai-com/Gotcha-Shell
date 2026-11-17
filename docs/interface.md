@@ -102,4 +102,5 @@ the companion's memory, so a companion restart ends it too.
 While a `run`, job, session, install, repair or import is in progress, the
 companion keeps itself started and in the foreground, with a notification.
 Without that, the spike saw Android kill a busy PRoot within minutes. The
-companion goes back to the background when all work has ended.
+companion goes back to the background 5 seconds after the last work ended,
+so a run of short commands does not make the notification flicker.
