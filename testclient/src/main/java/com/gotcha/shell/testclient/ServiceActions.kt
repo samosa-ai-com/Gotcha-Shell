@@ -23,9 +23,7 @@ class ServiceActions(private val service: IShellService, private val log: (Strin
             "job" -> job(intent)
             "import" -> import(intent)
             "export" -> export(intent)
-            "session" -> SessionProbe(service, log).run()
-            "resize" -> SessionProbe(service, log).resize(intent.getStringExtra("tui"))
-            "session_cap" -> SessionProbe(service, log).cap()
+            "session", "resize", "session_hold", "session_cap" -> SessionProbe(service, log).perform(action, intent)
             else -> log("unknown action $action")
         }
     }
