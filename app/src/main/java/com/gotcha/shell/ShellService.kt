@@ -7,7 +7,9 @@ import android.app.Service
 import android.app.usage.StorageStatsManager
 import android.content.Intent
 import android.os.Binder
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.RemoteException
@@ -48,7 +50,16 @@ class ShellService : Service() {
         runtime = ShellRuntime(this, rootfs)
         runner = CommandRunner(runtime)
         installer = RootfsInstaller(rootfs, cacheDir, runtime::dnsServers)
-        work = WorkTracker(onBusy = ::enterForeground, onIdle = ::leaveForeground)
+        val handler = Handler(Looper.getMainLooper())
+        work = WorkTracker(
+            onBusy = ::enterForeground,
+            onIdle = ::leaveForeground,
+            scheduler = { delayMs, task ->
+                handler.postDelayed(task, delayMs)
+                val cancel: () -> Unit = { handler.removeCallbacks(task) }
+                cancel
+            },
+        )
         jobs = JobManager(runtime, File(noBackupFilesDir, "jobs"), work)
         files = FileTransfer(runtime, runner)
     }

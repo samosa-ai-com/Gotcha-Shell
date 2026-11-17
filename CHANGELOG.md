@@ -18,6 +18,8 @@
 - Sessions are capped at 4 (`openSession` included); the next open throws
   `IllegalStateException("Too many sessions (limit 4)")`.
 - Rows and columns of `openSession`, `openSessionHandle` and `resizeSession` are clamped to 1..1000.
+- The foreground notification stays 5 seconds after the last work ends, so short commands in a row do not make it flicker.
+- A unit test fails when an `IShellService` method does not call `enforceCaller()` first.
 - `reset` and `install` hang up open sessions first.
 
 ## 0.1.1 (versionCode 3) - 2026-11-17
