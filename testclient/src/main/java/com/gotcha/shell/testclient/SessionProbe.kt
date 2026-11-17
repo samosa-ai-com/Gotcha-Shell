@@ -7,11 +7,13 @@ import java.io.InputStream
 /** Opens a pty session and measures keystroke echo latency. */
 class SessionProbe(private val service: IShellService, private val log: (String) -> Unit) {
 
-    /** Runs the session action named [action] ("session", "resize", "session_hold" or "session_cap"). */
+    /** Runs the session action named [action] (a session_* name or "resize"). */
     fun perform(action: String, intent: android.content.Intent) {
         when (action) {
             "session" -> run()
             "resize" -> resize(intent.getStringExtra("tui"))
+            "session_reinstall" -> reinstall()
+            "session_reset" -> resetWithSession()
             "session_hold" -> hold(intent.getLongExtra("hold_ms", HOLD_MS))
             else -> cap()
         }
@@ -76,6 +78,27 @@ class SessionProbe(private val service: IShellService, private val log: (String)
         log("resizeSession after close -> ${service.resizeSession(handle.sessionId, ROWS, COLS)}")
         input.close()
         out.close()
+    }
+
+    /** Opens a session, runs install, and checks that the session was hung up. */
+    fun reinstall() = endsWith("install") { service.install(null) }
+
+    /** Opens a session, runs reset, and checks that the session was hung up. */
+    fun resetWithSession() = endsWith("reset") { service.reset() }
+
+    private fun endsWith(what: String, call: () -> Unit) {
+        val handle = service.openSessionHandle(ROWS, COLS)
+        val input = ParcelFileDescriptor.AutoCloseInputStream(handle.socket)
+        log("opened ${handle.sessionId}, sessions=${service.info.sessionCount}")
+        call()
+        log("$what returned, sessions=${service.info.sessionCount}")
+        // A hung-up session reads to end of stream once the prompt is drained.
+        val buf = ByteArray(BUFFER)
+        var n = input.read(buf)
+        while (n >= 0) n = input.read(buf)
+        log("socket closed after $what: true")
+        log("closeSession on the ended session -> ${service.closeSession(handle.sessionId)}")
+        input.close()
     }
 
     /** Opens a session and keeps it open for [ms], so the test can kill this process meanwhile. */
