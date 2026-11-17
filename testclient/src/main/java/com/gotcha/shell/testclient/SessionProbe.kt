@@ -29,6 +29,65 @@ class SessionProbe(private val service: IShellService, private val log: (String)
         input.close()
     }
 
+    /**
+     * Opens a session by handle, prints `stty size`, resizes, prints it again,
+     * and optionally runs a full-screen program ([tui], for example "vim" or
+     * "htop") and logs the start of what it drew.
+     */
+    fun resize(tui: String?) {
+        val handle = service.openSessionHandle(ROWS, COLS)
+        log("session id: ${handle.sessionId}")
+        val input = ParcelFileDescriptor.AutoCloseInputStream(handle.socket.dup())
+        val out = ParcelFileDescriptor.AutoCloseOutputStream(handle.socket)
+        readUntil(input) { it.contains("# ") || it.contains("$ ") }
+        log("size before: ${sttySize(input, out)}")
+        log("resizeSession -> ${service.resizeSession(handle.sessionId, RESIZED_ROWS, RESIZED_COLS)}")
+        log("size after: ${sttySize(input, out)}")
+        if (tui != null) {
+            out.write("$tui\n".toByteArray())
+            out.flush()
+            Thread.sleep(TUI_MS)
+            // Quit vim (:q!) or htop (q); drain what was drawn up to that point.
+            val drawn = StringBuilder()
+            while (input.available() > 0) {
+                val buf = ByteArray(input.available())
+                drawn.append(String(buf, 0, input.read(buf)))
+            }
+            log("$tui drew ${drawn.length} bytes: " + drawn.take(PROMPT_TAIL).toString().replace("\u001b", "<ESC>"))
+            out.write("\u001b:q!\nq".toByteArray())
+            out.flush()
+        }
+        log("closeSession -> ${service.closeSession(handle.sessionId)}")
+        log("closeSession again -> ${service.closeSession(handle.sessionId)}")
+        log("resizeSession after close -> ${service.resizeSession(handle.sessionId, ROWS, COLS)}")
+        input.close()
+        out.close()
+    }
+
+    /** Opens sessions until the cap refuses one, then frees a slot and opens again. */
+    fun cap() {
+        val handles = ArrayList<com.gotcha.shell.SessionHandle>()
+        try {
+            while (true) handles += service.openSessionHandle(ROWS, COLS)
+        } catch (e: IllegalStateException) {
+            log("refused after ${handles.size}: ${e.message}")
+        }
+        log("info: ${service.info.sessionCount}/${service.info.maxSessions}")
+        log("closeSession -> ${service.closeSession(handles[0].sessionId)}")
+        log("info after close: ${service.info.sessionCount}")
+        handles += service.openSessionHandle(ROWS, COLS)
+        log("reopened, info: ${service.info.sessionCount}")
+        handles.forEach { service.closeSession(it.sessionId) }
+        log("info after closing all: ${service.info.sessionCount}")
+    }
+
+    private fun sttySize(input: InputStream, out: java.io.OutputStream): String {
+        out.write("\u0015stty size\n".toByteArray())
+        out.flush()
+        val text = readUntil(input) { Regex("\\d+ \\d+\r\n").containsMatchIn(it) }
+        return Regex("(\\d+ \\d+)\r\n").find(text)?.groupValues?.get(1) ?: "?"
+    }
+
     private fun readUntil(input: InputStream, done: (String) -> Boolean): String {
         val seen = StringBuilder()
         val buf = ByteArray(BUFFER)
@@ -43,6 +102,9 @@ class SessionProbe(private val service: IShellService, private val log: (String)
     private companion object {
         const val ROWS = 24
         const val COLS = 80
+        const val RESIZED_ROWS = 40
+        const val RESIZED_COLS = 132
+        const val TUI_MS = 1500L
         const val KEYSTROKES = 20
         const val NANOS_PER_MS = 1_000_000L
         const val BUFFER = 4096
