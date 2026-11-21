@@ -15,6 +15,25 @@ sequence and open questions: [shell-download-plan.md](shell-download-plan.md).
 
 ## What the phone needs, and from whom
 
+**The endpoints Gotcha and the companion call, at a glance.** This is the whole
+surface; nothing else below is a new route.
+
+| # | Route | Called by | Auth | Answers |
+|---|---|---|---|---|
+| 1 | `GET /gotcha/shell/runtime/latest` | **Gotcha**, on the account's session | bearer session + tier | `{version, url, sha256}`, all strings |
+| 2 | `GET /gotcha/shell/runtime/{token}` | **the companion**, holding only the token | none; the token is the capability | the gzip bundle bytes |
+
+Route 1 is the only one Gotcha itself calls
+(`Gotcha/app/src/main/java/com/gotcha/auth/SamosaAuthApi.kt`, `@GET("gotcha/shell/runtime/latest")`).
+Route 2 is opaque: Gotcha hands its URL straight on and never parses it. Both
+are relative to `SAMOSA_API_URL`, which Gotcha already builds in from
+`BuildConfig`; no new base URL or hostname is required.
+
+The APK delivery routes (`/gotcha/shell/release`, `/gotcha/shell/download/{token}`)
+are a separate, pre-existing flow described in
+[backend-download-spec.md](backend-download-spec.md). This document does not
+change them.
+
 The runtime contains PRoot, its loader, talloc and libandroid-shmem; those
 binaries do not ship in the proprietary APK under the repository's licensing
 boundary (`docs/licensing.md:11`, `:51`; `app/build.gradle.kts:158`). The
