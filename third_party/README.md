@@ -8,7 +8,12 @@
 
 The submodule commits are the ones Mobile-Harness
 (https://github.com/techjarves/Mobile-Harness, MIT) builds against.
-Licence texts shipped in the APK are in `app/src/main/assets/licenses/`.
+
+**None of these ship in the APK.** They are GPL-2.0, LGPL-3.0 and BSD-3, so
+they are built into the runtime bundle and downloaded at first use; see
+[docs/licensing.md](../docs/licensing.md). Licence texts for them travel with
+the bundle, not in `app/src/main/assets/licenses/`, which holds only code that
+does ship (Apache Commons Compress).
 
 ## Local changes
 

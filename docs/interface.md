@@ -104,3 +104,35 @@ companion keeps itself started and in the foreground, with a notification.
 Without that, the spike saw Android kill a busy PRoot within minutes. The
 companion goes back to the background 5 seconds after the last work ended,
 so a run of short commands does not make the notification flicker.
+
+## The Linux runtime (interface 4 to 6)
+
+PRoot is not in the APK: it is GPL-2.0 and distributing its bytes would oblige
+us to hand over the source of what we sell (see `licensing.md`). It is
+downloaded on first use, so **most calls may now perform a network install**.
+
+- `installRuntime(IInstallCallback)` (version 4) installs it up front and
+  reports `download-runtime`, `verify-runtime` and `install-runtime`. It is
+  optional: `run`, `job`, `openSession`, `import`, `export` and `repair` all
+  install the runtime first if it is missing. A caller that only wants to show
+  progress should call it before the first command.
+- `offerRuntime(version, url, sha256)` (version 5) lets Gotcha pass a signed
+  URL it obtained with the user's session. The companion holds no credential
+  of its own and asks the backend directly only when nothing was pushed. It is
+  held in memory, expires after ten minutes, and is dropped when a download
+  fails, so a dead URL is not retried forever. A malformed answer throws
+  `IllegalStateException` at the call.
+- `ShellInfo.runtimeReady` and `runtimeVersion` (version 4) and
+  `runtimeInstalling` (version 6) let Gotcha show the state without polling a
+  command.
+
+**The checksum is not negotiable.** Whatever supplies the URL must also supply
+a SHA-256 equal to `Proot.PINNED_SHA256`, compiled into the signed APK. A
+different one is refused before any bytes are fetched. A URL chooses where the
+bundle comes from; it never chooses which bundle it is. Raising the pinned
+version means shipping a new APK.
+
+Errors. A call that needs the runtime and cannot install it throws
+`IllegalStateException("Could not install the Linux runtime: ...")`. This
+includes being offline on a fresh install: there is deliberately no bundled
+fallback.
