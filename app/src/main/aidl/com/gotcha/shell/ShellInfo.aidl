@@ -13,4 +13,16 @@ parcelable ShellInfo {
     int sessionCount;
     /** Most sessions that may be open at once; an open beyond it throws IllegalStateException("Too many sessions"). */
     int maxSessions;
+
+    // Added in interface version 4.
+
+    /** True when the Linux runtime (PRoot, downloaded separately) is installed. */
+    boolean runtimeReady;
+    /** For example "5.1.107.91-1"; null when the runtime is not installed. */
+    @nullable String runtimeVersion;
+
+    // Added in interface version 6.
+
+    /** True while the runtime is being downloaded or unpacked. */
+    boolean runtimeInstalling;
 }
