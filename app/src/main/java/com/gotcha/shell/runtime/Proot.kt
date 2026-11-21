@@ -53,6 +53,37 @@ class Proot(private val filesDir: File, bundledDir: File? = null) {
 
     fun markReady(version: String) = marker.writeText(version)
 
+    /** The one runtime this build will install and run. */
+    companion object {
+        /**
+         * The bundle version and its SHA-256, compiled into the signed APK.
+         *
+         * This is the authority for what the app executes. A backend answer or
+         * a URL pushed by Gotcha may say anything; if its checksum is not this
+         * one, the install is refused. Without a compiled-in pin the checksum
+         * would arrive in the same answer as the URL, which only protects the
+         * bytes in transit and lets whoever answers choose what runs
+         * (docs/security-audit.md, F1).
+         *
+         * Raising the runtime version means editing both constants and shipping
+         * a new APK. That is deliberate: an install that a server can redirect
+         * to different bytes is not a pin.
+         */
+        const val PINNED_VERSION = "5.1.107.91-1"
+        const val PINNED_SHA256 = "d68b054711b30eda10fa232de4597838a8a790a3274e1008b9af21bba6da459e"
+
+        /** The four names the bundle must contain, and which are made executable. */
+        val REQUIRED = listOf("proot", "loader", "libtalloc.so", "libandroid-shmem.so")
+
+        /** The executable names used for a downloaded runtime. */
+        const val BINARY = "proot"
+        const val LOADER = "loader"
+
+        private const val BUNDLED_BINARY = "libproot.so"
+        private const val BUNDLED_LOADER = "libprootloader.so"
+        private const val BUNDLED_VERSION = "bundled-debug"
+    }
+
     /** Removes the installed runtime and any staging left by a failed install. */
     fun delete() {
         deleteInstalled()
@@ -67,18 +98,5 @@ class Proot(private val filesDir: File, bundledDir: File? = null) {
     fun deleteInstalled() {
         marker.delete()
         Rootfs.deleteTree(dir)
-    }
-
-    companion object {
-        /** Must be in the downloaded bundle, and are made executable. */
-        val REQUIRED = listOf("proot", "loader")
-
-        /** The executable names used for a downloaded runtime. */
-        const val BINARY = "proot"
-        const val LOADER = "loader"
-
-        private const val BUNDLED_BINARY = "libproot.so"
-        private const val BUNDLED_LOADER = "libprootloader.so"
-        private const val BUNDLED_VERSION = "bundled-debug"
     }
 }

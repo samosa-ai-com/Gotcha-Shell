@@ -1,5 +1,6 @@
 package com.gotcha.shell.runtime
 
+import com.gotcha.shell.BuildConfig
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
@@ -32,6 +33,10 @@ object Download {
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         connection.requestMethod = "GET"
+        // A server that trickles a few bytes just under the read timeout never
+        // trips it, so the whole transfer is bounded as well. This is a
+        // watchdog, not a duration limit: a normal bundle finishes far sooner.
+        val watchdog = Watchdog(DEADLINE_MS) { connection.disconnect() }
         try {
             val code = connection.responseCode
             check(code == HttpURLConnection.HTTP_OK) { "Download failed: HTTP $code" }
@@ -45,6 +50,7 @@ object Download {
                 out.outputStream().use { input.copyTo(it, BUFFER) }
             }
         } finally {
+            watchdog.cancel()
             connection.disconnect()
         }
     }
@@ -64,15 +70,16 @@ object Download {
 
     /**
      * Refuses a URL that would carry the bundle in the clear. Plain HTTP is
-     * tolerated only for the loopback interface, which is how the unit tests
-     * serve a local bundle; nothing reachable from a phone resolves there.
+     * tolerated only for the loopback interface, and only in a debug build:
+     * the unit tests serve a local bundle that way, and nothing reachable from
+     * a phone resolves there. A release build accepts HTTPS only.
      */
     fun requireSecure(url: String) {
         val parsed = runCatching { URI(url) }
             .getOrElse { throw IllegalStateException("Bad download URL: $url", it) }
         val scheme = parsed.scheme?.lowercase()
-        val loopback = parsed.host?.lowercase() in LOOPBACK_HOSTS
-        check(scheme == "https" || (scheme == "http" && loopback)) {
+        val loopbackDebug = BuildConfig.DEBUG && parsed.host?.lowercase() in LOOPBACK_HOSTS
+        check(scheme == "https" || (scheme == "http" && loopbackDebug)) {
             "Refusing to download over ${parsed.scheme}: $url"
         }
     }
@@ -101,7 +108,36 @@ object Download {
         }
     }
 
+    /**
+     * Runs [onDeadline] once if [cancel] has not been called within [ms].
+     * Used to bound a whole transfer, which a per-read timeout cannot do.
+     */
+    class Watchdog(ms: Long, onDeadline: () -> Unit) {
+        @Volatile
+        private var fired = false
+        private val thread = Thread({
+            try {
+                Thread.sleep(ms)
+                if (!fired) onDeadline()
+            } catch (_: InterruptedException) {
+                // Cancelled; the transfer finished first.
+            }
+        }, "download-deadline").apply { isDaemon = true }
+
+        init {
+            thread.start()
+        }
+
+        fun cancel() {
+            fired = true
+            thread.interrupt()
+        }
+    }
+
     private const val TIMEOUT_MS = 30_000
+
+    /** Upper bound on one whole transfer; a bundle this size takes seconds. */
+    private const val DEADLINE_MS = 5 * 60_000L
     private const val BUFFER = 64 * 1024
     private const val STEP = 64L * 1024
 

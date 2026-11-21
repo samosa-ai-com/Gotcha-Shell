@@ -26,6 +26,11 @@ class ProotInstallerTest {
     private lateinit var server: TestHttpServer
     private var body = ByteArray(0)
 
+    /** Everything a real bundle carries: PRoot needs talloc and shmem at spawn. */
+    private val allRequired = Proot.REQUIRED.toTypedArray()
+
+    private fun bodySha(): String = Download.sha256(File(folder.newFolder(), "probe").apply { writeBytes(body) })
+
     @Before fun start() {
         server = TestHttpServer { request ->
             when (request.path) {
@@ -70,10 +75,15 @@ class ProotInstallerTest {
 
     private fun installer(files: File, sha: String? = null): ProotInstaller {
         val archive = File(folder.newFolder(), "b.tar.gz").apply { writeBytes(body) }
+        val digest = sha ?: Download.sha256(archive)
         return ProotInstaller(
             Proot(files),
             folder.newFolder(),
-            RuntimeSource.pinned(VERSION, url("/bundle.tar.gz"), sha ?: Download.sha256(archive)),
+            RuntimeSource.pinned(VERSION, url("/bundle.tar.gz"), digest),
+            // The test bundle is not the published one, so the test says what
+            // it expects instead of the constant compiled into the APK.
+            pinnedVersion = VERSION,
+            pinnedSha256 = digest,
         )
     }
 
@@ -96,7 +106,7 @@ class ProotInstallerTest {
     }
 
     @Test fun `refuses a bundle whose checksum does not match`() {
-        body = bundle("proot", "loader")
+        body = bundle(*allRequired)
         val files = folder.newFolder()
         val error = runCatching { installer(files, "0".repeat(64)).install { _, _, _ -> } }.exceptionOrNull()
         assertTrue(error is IllegalStateException)
@@ -139,12 +149,14 @@ class ProotInstallerTest {
     }
 
     @Test fun `reports a server error instead of installing`() {
-        body = bundle("proot", "loader")
+        body = bundle(*allRequired)
         val files = folder.newFolder()
         val installer = ProotInstaller(
             Proot(files),
             folder.newFolder(),
-            RuntimeSource.pinned(VERSION, url("/missing"), "0".repeat(64)),
+            RuntimeSource.pinned(VERSION, url("/missing"), bodySha()),
+            pinnedVersion = VERSION,
+            pinnedSha256 = bodySha(),
         )
         val error = runCatching { installer.install { _, _, _ -> } }.exceptionOrNull()
         assertTrue(error!!.message!!.contains("HTTP 404"))
@@ -152,7 +164,7 @@ class ProotInstallerTest {
     }
 
     @Test fun `a second install does nothing`() {
-        body = bundle("proot", "loader")
+        body = bundle(*allRequired)
         val files = folder.newFolder()
         installer(files).install { _, _, _ -> }
         val stamp = Proot(files).binary.lastModified()
@@ -161,7 +173,7 @@ class ProotInstallerTest {
     }
 
     @Test fun `refuses a plaintext backend answer`() {
-        body = bundle("proot", "loader")
+        body = bundle(*allRequired)
         val files = folder.newFolder()
         val source = object : RuntimeSource {
             override fun resolve() = RuntimeBundle(VERSION, "http://example.com/bundle.tar.gz", "0".repeat(64))
@@ -169,6 +181,59 @@ class ProotInstallerTest {
         val error = runCatching { ProotInstaller(Proot(files), folder.newFolder(), source).install { _, _, _ -> } }
             .exceptionOrNull()
         assertTrue(error is IllegalStateException)
+        assertFalse(Proot(files).isReady)
+    }
+
+    // The compiled-in pin is the authority for what runs. A backend or a
+    // pushed URL may say anything; these are the cases that must be refused
+    // before a single byte is fetched.
+
+    @Test fun `refuses a bundle whose checksum is not the compiled pin`() {
+        body = bundle(*allRequired)
+        val files = folder.newFolder()
+        val installer = ProotInstaller(
+            Proot(files),
+            folder.newFolder(),
+            RuntimeSource.pinned(VERSION, url("/bundle.tar.gz"), bodySha()),
+            pinnedVersion = VERSION,
+            pinnedSha256 = "b".repeat(64),
+        )
+        val error = runCatching { installer.install { _, _, _ -> } }.exceptionOrNull()
+        assertTrue(error!!.message!!.contains("not the one this build installs"))
+        assertFalse(Proot(files).isReady)
+    }
+
+    @Test fun `refuses a bundle whose version is not the compiled pin`() {
+        body = bundle(*allRequired)
+        val files = folder.newFolder()
+        val installer = ProotInstaller(
+            Proot(files),
+            folder.newFolder(),
+            RuntimeSource.pinned("9.9.9-9", url("/bundle.tar.gz"), bodySha()),
+            pinnedVersion = VERSION,
+            pinnedSha256 = bodySha(),
+        )
+        val error = runCatching { installer.install { _, _, _ -> } }.exceptionOrNull()
+        assertTrue(error!!.message!!.contains("not 5.1.107.91-1"))
+        assertFalse(Proot(files).isReady)
+    }
+
+    @Test fun `replaces a runtime installed under an older pin`() {
+        body = bundle(*allRequired)
+        val files = folder.newFolder()
+        // As if an earlier build installed a different version.
+        File(files, "proot-version").writeText("0.0.0-old")
+        File(files, "proot").apply { parentFile?.mkdirs() }.writeText("old")
+        installer(files).install { _, _, _ -> }
+        assertEquals(VERSION, Proot(files).version)
+    }
+
+    @Test fun `refuses a bundle missing a library PRoot needs at spawn`() {
+        // A truncated bundle would otherwise install "ready" and fail later.
+        body = bundle("proot", "loader")
+        val files = folder.newFolder()
+        val error = runCatching { installer(files).install { _, _, _ -> } }.exceptionOrNull()
+        assertTrue(error!!.message!!.contains("libtalloc.so"))
         assertFalse(Proot(files).isReady)
     }
 

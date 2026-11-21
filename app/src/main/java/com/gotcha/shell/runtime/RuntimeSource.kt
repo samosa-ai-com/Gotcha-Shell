@@ -114,26 +114,51 @@ interface RuntimeSource {
 /**
  * A [RuntimeSource] that prefers a bundle handed over by Gotcha.
  *
- * The pushed answer is kept in memory only: it expires, and a URL that
- * outlived its signature would turn a successful install into a mystery
- * failure on the next run. Losing it costs one extra backend call, not
- * correctness.
+ * The pushed answer is kept in memory only and expires: a signed URL outlives
+ * itself quickly, and a stale one would turn every later install into a
+ * mystery failure instead of falling back to a fresh lookup.
  */
-class PushedRuntimeSource(private val fallback: RuntimeSource) : RuntimeSource {
+class PushedRuntimeSource(
+    private val fallback: RuntimeSource,
+    private val ttlMs: Long = DEFAULT_TTL_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : RuntimeSource {
 
-    @Volatile
     private var pushed: RuntimeBundle? = null
+    private var expiresAt = 0L
 
     /** Records the answer Gotcha supplied. Throws if it is not a valid bundle. */
+    @Synchronized
     fun offer(version: String, url: String, sha256: String) {
         pushed = RuntimeBundle(version, url, sha256)
+        expiresAt = clock() + ttlMs
     }
 
-    /** Whether a usable pushed answer is being held. */
-    val hasPushed: Boolean
-        get() = pushed != null
+    /** Forgets a pushed answer, for example after a URL it named stopped working. */
+    @Synchronized
+    fun clear() {
+        pushed = null
+        expiresAt = 0L
+    }
 
-    override fun resolve(): RuntimeBundle = pushed ?: fallback.resolve()
+    /** Whether a usable, unexpired pushed answer is being held. */
+    val hasPushed: Boolean
+        @Synchronized get() = pushed != null && clock() < expiresAt
+
+    @Synchronized
+    override fun resolve(): RuntimeBundle {
+        val current = pushed
+        return if (current != null && clock() < expiresAt) current else fallback.resolve()
+    }
+
+    private companion object {
+        /**
+         * Short enough that a dead signed URL is not retried for long, long
+         * enough to cover the first call after Gotcha pushes it. A miss only
+         * costs one backend lookup.
+         */
+        const val DEFAULT_TTL_MS = 10 * 60 * 1000L
+    }
 }
 
 /** Asks the Samosa backend which bundle is current. See [RuntimeSource]. */
