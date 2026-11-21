@@ -80,25 +80,33 @@ no GitHub token is ever put on a phone. The path is:
   `gotcha-proot-dist`. The token never leaves the server.
 - Gotcha, which holds the user's Samosa session, asks the backend for the
   runtime. The backend checks the tier and answers with a temporary download
-  URL, the version, the size and the SHA-256. The contract is in
-  [air-backend-requirement.md](air-backend-requirement.md).
-- Gotcha passes that source to the companion over Binder. The companion
-  downloads the bundle, checks it against the SHA-256 compiled into its own
-  APK, and installs it. The companion never calls the backend and holds no
-  credential; the interface stays one-way.
+  URL, the version and the SHA-256 — exactly `{version, url, sha256}`, all
+  strings. The contract is in
+  [air-backend-requirement.md](air-backend-requirement.md) and
+  [backend-download-spec.md](backend-download-spec.md).
+- Gotcha passes that source to the companion over Binder (`offerRuntime`). The
+  companion downloads the bundle, checks it against the SHA-256 compiled into
+  its own APK, and installs it.
+- **The companion also asks the backend directly** when nothing was offered,
+  through the URL compiled into it (`BuildConfig.BACKEND_BASE_URL`). That call
+  carries no credential, so a tier-gated backend answers it with 401: the
+  direct path exists but does not work while the runtime route is gated, which
+  makes installation Gotcha-driven in practice. Nothing about that changes the
+  guarantee below.
 - **The pin inside the signed APK is the authority.** A SHA-256 from the
-  backend is only accepted when it equals the compiled pin; it never replaces
-  it. Otherwise a compromised backend could choose what runs on the phone.
-  Reasoning and the rest of the threat model:
+  backend, or from a pushed source, is only accepted when it equals the
+  compiled pin; it never replaces it. Otherwise a compromised backend could
+  choose what runs on the phone. Reasoning and the rest of the threat model:
   [security-audit.md](security-audit.md).
 - The companion owns the download and shows its progress in the foreground
   notification, because it has no activity and no icon. Gotcha mirrors the
   progress it receives over Binder in Settings ▸ Linux shell.
 
-Because the URL now comes from the backend, the runtime download cannot be
+Because the runtime route is tier-gated, the runtime download cannot be
 "lazy on first spawn" on its own: the first spawn after a fresh install has
-no source until Gotcha has asked for one. The planned built-in URL in
-`ProotInstaller` works again once the repository is public at release.
+no source until Gotcha has asked the backend for one and pushed it. The
+built-in URL in `ProotInstaller` only succeeds if that route ever answers an
+anonymous caller; it is not expected to while the route is gated.
 
 The tier check here is a delivery gate, not a licence control: the bundle is
 GPL software and anyone may have it once the repository is public. It exists

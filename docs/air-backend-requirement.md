@@ -55,8 +55,8 @@ resolved (owner, 2026-11-21):** pushed delivery is required and the anonymous
 fallback is expected to fail closed. Gotcha must offer the bundle over Binder
 before the companion installs, and re-offer when the pushed answer expires
 (10-minute TTL) or a download fails.
-`docs/licensing.md:85` says the companion never calls the backend; that prose is
-stale relative to the cited call site. Its public-source release gate and pin
+`docs/licensing.md` now records the anonymous fallback as existing but
+non-functional while the route is gated. Its public-source release gate and pin
 rule remain binding. Becoming public does not automatically change the configured
 backend fallback into a GitHub source (`RuntimeSource.kt:89`, `ShellService.kt:49`).
 
@@ -251,4 +251,4 @@ OQ2 actual build origins (companion default now known), OQ3 RESOLVED
 source/release-asset verification. Exact reads are in the plan's Open questions.
 Do not enable external distribution until OQ5 is cleared. This spec changes
 neither the companion pin nor the repository's licensing policy
-(`docs/licensing.md:61`, `:89`).
+(`docs/licensing.md:61`, `:96`).

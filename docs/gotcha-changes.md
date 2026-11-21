@@ -60,8 +60,8 @@ the version mismatch. Ship items 1 to 4 together.
 
 ## 3. Ask the backend for the runtime and push it
 
-The companion holds no Samosa session, so it cannot ask the backend itself
-while the distribution repository is private. Gotcha does it and passes the
+The companion holds no Samosa session, so it cannot obtain a tier-gated answer
+from the backend. Gotcha does it and passes the
 answer on:
 
 ```kotlin
