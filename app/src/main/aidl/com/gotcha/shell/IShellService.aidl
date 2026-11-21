@@ -66,4 +66,41 @@ interface IShellService {
 
     /** Hangs up the session. Returns false if the id is unknown. */
     boolean closeSession(String sessionId);
+
+    // Added in interface version 4.
+
+    /**
+     * Downloads, verifies and installs the Linux runtime (PRoot), which is
+     * not part of the companion's APK. Blocks until done; progress goes to
+     * callback with the phases "download-runtime", "verify-runtime" and
+     * "install-runtime". Returns null on success, or an error message.
+     * Returns null immediately when it is already installed.
+     *
+     * Calling it is optional: every call that needs the runtime installs it
+     * first anyway. It exists so the user can be shown progress instead of
+     * a command that takes an unexplained extra few seconds.
+     */
+    @nullable String installRuntime(IInstallCallback callback);
+
+    // Added in interface version 5.
+
+    /**
+     * Tells the companion where to fetch the Linux runtime from, for the case
+     * where Gotcha has already asked the backend on the user's behalf.
+     *
+     * Gotcha holds the Samosa session; this app does not and never will
+     * (AGENTS.md: the interface is one-way, no credential on the companion).
+     * While the runtime's distribution repository is private, a signed URL can
+     * only be obtained by asking the backend, so Gotcha fetches it and passes
+     * the answer here before the first call that needs the runtime.
+     *
+     * [url] must be an https URL and [sha256] 64 lowercase hex characters, or
+     * this throws IllegalArgumentException. The checksum is still checked
+     * against the downloaded bytes, so a wrong or hostile answer fails the
+     * install rather than running something else.
+     *
+     * Optional: without it the companion asks the backend itself. Calling it
+     * repeatedly is allowed; the most recent answer wins.
+     */
+    void offerRuntime(String version, String url, String sha256);
 }

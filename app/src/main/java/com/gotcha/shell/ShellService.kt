@@ -17,10 +17,14 @@ import android.os.storage.StorageManager
 import com.gotcha.shell.runtime.CommandRunner
 import com.gotcha.shell.runtime.FileTransfer
 import com.gotcha.shell.runtime.JobManager
+import com.gotcha.shell.runtime.Proot
+import com.gotcha.shell.runtime.ProotInstaller
 import com.gotcha.shell.runtime.PtySession
+import com.gotcha.shell.runtime.PushedRuntimeSource
 import com.gotcha.shell.runtime.Rootfs
 import com.gotcha.shell.runtime.RootfsConfig
 import com.gotcha.shell.runtime.RootfsInstaller
+import com.gotcha.shell.runtime.RuntimeSource
 import com.gotcha.shell.runtime.SessionRegistry
 import com.gotcha.shell.runtime.ShellRuntime
 import com.gotcha.shell.runtime.WorkTracker
@@ -35,6 +39,15 @@ import java.io.IOException
 class ShellService : Service() {
     private lateinit var callerCheck: CallerCheck
     private lateinit var rootfs: Rootfs
+    private lateinit var proot: Proot
+    /**
+     * Prefers a bundle Gotcha pushed over Binder, falling back to asking the
+     * backend directly. Gotcha has the Samosa session and this app does not
+     * (docs/air-backend-requirement.md).
+     */
+    private val runtimeSource =
+        PushedRuntimeSource(RuntimeSource.backend(BuildConfig.BACKEND_BASE_URL))
+    private lateinit var prootRuntime: ProotInstaller
     private lateinit var runtime: ShellRuntime
     private lateinit var runner: CommandRunner
     private lateinit var installer: RootfsInstaller
@@ -43,11 +56,19 @@ class ShellService : Service() {
     private lateinit var work: WorkTracker
     private val sessions = SessionRegistry<PtySession>()
 
+    /** True between [enterForeground] and [leaveForeground]. */
+    @Volatile private var foreground = false
+
     override fun onCreate() {
         super.onCreate()
         callerCheck = CallerCheck(packageManager)
         rootfs = Rootfs(filesDir)
-        runtime = ShellRuntime(this, rootfs)
+        // A debug build made with -PbundleProot=true carries PRoot in the
+        // APK for offline work; a release build never does, so this is null
+        // and the runtime is the downloaded one (docs/licensing.md).
+        proot = Proot(filesDir, File(applicationInfo.nativeLibraryDir).takeIf { BuildConfig.BUNDLED_PROOT })
+        prootRuntime = ProotInstaller(proot, cacheDir, runtimeSource)
+        runtime = ShellRuntime(this, rootfs, proot)
         runner = CommandRunner(runtime)
         installer = RootfsInstaller(rootfs, cacheDir, runtime::dnsServers)
         val handler = Handler(Looper.getMainLooper())
@@ -84,12 +105,17 @@ class ShellService : Service() {
                 runningJobs = jobs.runningCount
                 sessionCount = sessions.count
                 maxSessions = sessions.max
+                runtimeVersion = proot.version
+                runtimeReady = runtimeVersion != null
             }
         }
 
         override fun run(request: RunRequest): RunResult {
             enforceCaller()
-            return work.around { runner.run(request) }
+            return work.around {
+                ensureRuntime()
+                runner.run(request)
+            }
         }
 
         override fun openSession(rows: Int, cols: Int): ParcelFileDescriptor {
@@ -120,6 +146,10 @@ class ShellService : Service() {
             enforceCaller()
             return work.around {
                 try {
+                    // The runtime has to exist before a rootfs is any use, and
+                    // this is what makes an old Gotcha's "Install Linux"
+                    // button do the whole job.
+                    ensureRuntime()
                     // A session must not outlive the rootfs it runs in.
                     sessions.closeAll()
                     jobs.killAll()
@@ -144,6 +174,7 @@ class ShellService : Service() {
             enforceCaller()
             check(rootfs.isReady) { "No rootfs installed" }
             return work.around {
+                ensureRuntime()
                 RootfsConfig.apply(rootfs.dir, runtime.dnsServers())
                 runner.execute(
                     listOf("/bin/sh", "-c", "dpkg --configure -a && apt-get -f install -y"),
@@ -163,6 +194,7 @@ class ShellService : Service() {
 
         override fun startJob(request: RunRequest): String {
             enforceCaller()
+            ensureRuntime()
             return jobs.start(request)
         }
 
@@ -178,12 +210,46 @@ class ShellService : Service() {
 
         override fun importFile(source: ParcelFileDescriptor, guestPath: String): RunResult {
             enforceCaller()
-            return work.around { files.import(source, guestPath) }
+            return work.around {
+                ensureRuntime()
+                files.import(source, guestPath)
+            }
         }
 
         override fun exportFile(guestPath: String): ParcelFileDescriptor? {
             enforceCaller()
             return files.export(guestPath)
+        }
+
+        override fun installRuntime(callback: IInstallCallback?): String? {
+            enforceCaller()
+            return work.around {
+                try {
+                    prootRuntime.install { phase, done, total ->
+                        onRuntimeProgress(phase, done, total)
+                        // A client that went away must not stop the install.
+                        try {
+                            callback?.onProgress(phase, done, total)
+                        } catch (_: RemoteException) {
+                            Unit
+                        }
+                    }
+                    null
+                } catch (e: IOException) {
+                    "Runtime install failed: ${e.message}"
+                } catch (e: IllegalStateException) {
+                    "Runtime install failed: ${e.message}"
+                } finally {
+                    restoreNotification()
+                }
+            }
+        }
+
+        override fun offerRuntime(version: String, url: String, sha256: String) {
+            enforceCaller()
+            // RuntimeBundle validates HTTPS and the checksum's shape, so a bad
+            // answer fails here rather than at some later, odder failure.
+            runtimeSource.offer(version, url, sha256)
         }
     }
 
@@ -192,6 +258,8 @@ class ShellService : Service() {
      * work.end(): from the session's onClose, or here when no session starts.
      */
     private fun openPtySession(rows: Int, cols: Int): Pair<String, ParcelFileDescriptor> {
+        // Before work.begin(): a failed download must not leak a work token.
+        ensureRuntime()
         work.begin()
         var started = false
         try {
@@ -217,35 +285,92 @@ class ShellService : Service() {
         -1
     }
 
+    /**
+     * Makes sure the Linux runtime is there, fetching it if not. PRoot is not
+     * part of this APK (docs/licensing.md) and a client speaking interface
+     * version 3 or earlier does not know to ask for it, so every entry point
+     * that needs it installs it first. It is about 250 KB, so this is a short
+     * wait, not the rootfs download.
+     *
+     * It runs inside [WorkTracker.around] so the service is in the foreground
+     * and the download gets the progress notification even when the caller
+     * (startJob, openSession) has not begun its own unit of work yet.
+     */
+    private fun ensureRuntime() {
+        if (proot.isReady) return
+        try {
+            work.around { prootRuntime.install(::onRuntimeProgress) }
+        } catch (e: IOException) {
+            error("Could not install the Linux runtime: ${e.message}")
+        } catch (e: IllegalStateException) {
+            error("Could not install the Linux runtime: ${e.message}")
+        } finally {
+            restoreNotification()
+        }
+    }
+
+    /**
+     * Shows the runtime download in the ongoing notification. Only updates an
+     * existing foreground notification: without one there is nothing the user
+     * is waiting on, and a free-standing notification would outlive the work.
+     */
+    private fun onRuntimeProgress(phase: String, done: Long, total: Long) {
+        if (!foreground) return
+        val text = when (phase) {
+            ProotInstaller.PHASE_DOWNLOAD -> getString(R.string.notification_runtime_download)
+            ProotInstaller.PHASE_VERIFY -> getString(R.string.notification_runtime_verify)
+            ProotInstaller.PHASE_INSTALL -> getString(R.string.notification_runtime_install)
+            else -> return
+        }
+        val percent = if (total > 0) ((done * PROGRESS_MAX) / total).toInt().coerceIn(0, PROGRESS_MAX) else null
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, notification(text, percent, busy = true))
+    }
+
+    /** Puts the notification back to its normal text after a runtime install. */
+    private fun restoreNotification() {
+        if (!foreground) return
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, notification(getString(R.string.notification_running), null))
+    }
+
     private fun enterForeground() {
         // Started as well as bound, so unbinding does not destroy the service
         // while work runs. Target 28 may start a foreground service from the
         // background; startForeground follows at once, as required.
         startForegroundService(Intent(this, ShellService::class.java))
-        startForeground(NOTIFICATION_ID, notification())
+        foreground = true
+        startForeground(NOTIFICATION_ID, notification(getString(R.string.notification_running), null))
     }
 
     private fun leaveForeground() {
+        foreground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun notification(): Notification {
+    /** [percent] non-null draws a determinate bar; [busy] draws an indeterminate one. */
+    private fun notification(text: String, percent: Int?, busy: Boolean = false): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW),
         )
-        return Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_manage)
-            .setContentTitle(getString(R.string.notification_running))
+            .setContentTitle(text)
             .setOngoing(true)
-            .build()
+        when {
+            percent != null -> builder.setProgress(PROGRESS_MAX, percent, false)
+            busy -> builder.setProgress(0, 0, true)
+        }
+        return builder.build()
     }
 
     companion object {
-        const val INTERFACE_VERSION = 3
+        const val INTERFACE_VERSION = 5
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL = "shell"
         private const val REPAIR_TIMEOUT_S = 60 * 60
+        private const val PROGRESS_MAX = 100
     }
 }
