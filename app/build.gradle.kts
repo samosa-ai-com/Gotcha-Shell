@@ -4,6 +4,7 @@ plugins {
 }
 
 import java.util.Properties
+import java.util.zip.ZipFile
 
 fun stringArray(vararg values: String): String =
     values.joinToString(prefix = "{", postfix = "}") { "\"$it\"" }
@@ -19,6 +20,32 @@ val localProps = Properties().apply {
 val presentSigningKeys = signingKeys.filter { !localProps.getProperty(it).isNullOrBlank() }
 check(presentSigningKeys.isEmpty() || presentSigningKeys.size == signingKeys.size) {
     "local.properties sets only some release signing properties; set all of ${signingKeys.joinToString()}"
+}
+
+// PRoot (GPL-2.0), talloc (LGPL-3.0) and libandroid-shmem (BSD-3) are not
+// part of this product: they are downloaded at first use and run as a
+// separate process (docs/licensing.md). A developer can still build a debug
+// APK that carries its own copy for offline work with -PbundleProot=true.
+val bundleProot = (project.findProperty("bundleProot") as String? ?: "false").toBoolean()
+
+// Where the runtime bundle is fetched from. The default is the production
+// backend; pass -PbackendBaseUrl=... to point a build at a staging server or
+// a local tunnel without editing any source. The path appended to it is the
+// contract in docs/air-backend-requirement.md.
+val backendBaseUrl = (project.findProperty("backendBaseUrl") as String?
+    ?: "https://api.samosa-ai.com").trimEnd('/')
+
+// A released APK must never carry PRoot: it is GPL-2.0, and distributing its
+// bytes would put the whole product's licensing in question
+// (docs/licensing.md). A debug build may carry it for offline work; a
+// release build may not, so refuse the combination outright rather than
+// trust a reviewer to notice it.
+if (bundleProot) {
+    val releaseTasks = gradle.startParameter.taskNames.filter { it.contains("elease") }
+    check(releaseTasks.isEmpty()) {
+        "bundleProot=true cannot be combined with a release task (${releaseTasks.joinToString()}). " +
+            "PRoot is GPL-2.0 and must never ship in a released APK; see docs/licensing.md."
+    }
 }
 
 android {
@@ -37,6 +64,7 @@ android {
         versionCode = 4
         versionName = "0.1.2"
         ndk.abiFilters += "arm64-v8a"
+        externalNativeBuild.cmake.arguments += "-DGOTCHA_BUNDLE_PROOT=${if (bundleProot) "ON" else "OFF"}"
     }
 
     signingConfigs {
@@ -55,10 +83,18 @@ android {
         // (SHA-256) they must carry. Release accepts only Gotcha's release key.
         val gotchaReleaseCert = "995ce4ebded0512b93bb558aa89ad0ee37e2220adbc82c8d1a1b26762482063b"
         // Android SDK default debug key; every debug build on one machine shares it.
-        val debugCert = "a1f5f254283cb7e4e4d167503fe645adb7fcda1d319865e46cfa21b57da04d91"
+        // It is machine-specific, so a developer whose ~/.android/debug.keystore
+        // is not the one this was taken from cannot test the service at all:
+        // every call fails with "Caller uid ... is not allowed". Override it
+        // with -PdebugCertSha256=... (or local.properties) rather than editing
+        // this pin, and never let an unpinned caller through instead.
+        val debugCert = (project.findProperty("debugCertSha256") as String?)
+            ?: "a1f5f254283cb7e4e4d167503fe645adb7fcda1d319865e46cfa21b57da04d91"
         debug {
             buildConfigField("String[]", "ALLOWED_CALLERS", stringArray("com.gotcha", "com.gotcha.shell.testclient"))
             buildConfigField("String[]", "PINNED_CERT_SHA256", stringArray(gotchaReleaseCert, debugCert))
+            buildConfigField("boolean", "BUNDLED_PROOT", bundleProot.toString())
+            buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
         }
         release {
             isMinifyEnabled = false
@@ -69,6 +105,8 @@ android {
             signingConfig = signingConfigs.findByName("release")
             buildConfigField("String[]", "ALLOWED_CALLERS", stringArray("com.gotcha"))
             buildConfigField("String[]", "PINNED_CERT_SHA256", stringArray(gotchaReleaseCert))
+            buildConfigField("boolean", "BUNDLED_PROOT", bundleProot.toString())
+            buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
         }
     }
 
@@ -87,8 +125,9 @@ android {
             version = "3.22.1"
         }
     }
-    // PRoot and its loader ship as lib*.so so the installer extracts them to
-    // nativeLibraryDir, the one app location Android lets us execute from.
+    // shellspawn is ours; the runtime's binaries are downloaded, not packaged.
+    // Legacy packaging keeps libshellspawn.so as a real file in
+    // nativeLibraryDir, which is where System.loadLibrary looks for it.
     packaging.jniLibs.useLegacyPackaging = true
     lint {
         abortOnError = true
@@ -99,4 +138,44 @@ android {
 dependencies {
     implementation("org.apache.commons:commons-compress:1.27.1")
     testImplementation("junit:junit:4.13.2")
+}
+
+// The licence boundary, enforced. Not a style check: if one of these ever
+// appears in a release APK, the product is distributing GPL or LGPL binaries
+// and docs/licensing.md is no longer true. The CMake option is supposed to
+// prevent it; this proves it, from the artefact rather than from the build
+// configuration, so it also catches a dependency or an asset that smuggles
+// one in.
+val forbiddenApkLibs = listOf("libproot.so", "libprootloader.so", "libtalloc.so", "libandroid-shmem.so")
+
+val checkReleaseApkLicences = tasks.register("checkReleaseApkLicences") {
+    group = "verification"
+    description = "Fails when a release APK contains a GPL or LGPL binary."
+    val apkDir = layout.buildDirectory.dir("outputs/apk/release")
+    val forbidden = forbiddenApkLibs
+    doLast {
+        val dir = apkDir.get().asFile
+        val apks = dir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".apk") }
+        if (apks.isEmpty()) {
+            throw GradleException("No release APK to check in $dir")
+        }
+        apks.forEach { apk ->
+            val hits = ZipFile(apk).use { zip ->
+                zip.entries().toList().map { it.name }
+                    .filter { name -> forbidden.any { name == it || name.endsWith("/$it") } }
+            }
+            if (hits.isNotEmpty()) {
+                throw GradleException(
+                    "${apk.name} contains ${hits.joinToString()}. PRoot, its loader, talloc and " +
+                        "libandroid-shmem are GPL-2.0, LGPL-3.0 and BSD-3 licensed and must never " +
+                        "ship in this APK. See docs/licensing.md.",
+                )
+            }
+            logger.lifecycle("Licence check: ${apk.name} carries no GPL or LGPL binary")
+        }
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy(checkReleaseApkLicences)
 }
