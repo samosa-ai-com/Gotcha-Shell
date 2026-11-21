@@ -107,6 +107,7 @@ class ShellService : Service() {
                 maxSessions = sessions.max
                 runtimeVersion = proot.version
                 runtimeReady = runtimeVersion != null
+                runtimeInstalling = prootRuntime.isInstalling
             }
         }
 
@@ -218,7 +219,12 @@ class ShellService : Service() {
 
         override fun exportFile(guestPath: String): ParcelFileDescriptor? {
             enforceCaller()
-            return files.export(guestPath)
+            // The rootfs lives inside the runtime's mounts; exporting from an
+            // uninstalled runtime would fail with a less obvious error.
+            return work.around {
+                ensureRuntime()
+                files.export(guestPath)
+            }
         }
 
         override fun installRuntime(callback: IInstallCallback?): String? {
@@ -367,7 +373,7 @@ class ShellService : Service() {
     }
 
     companion object {
-        const val INTERFACE_VERSION = 5
+        const val INTERFACE_VERSION = 6
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL = "shell"
         private const val REPAIR_TIMEOUT_S = 60 * 60

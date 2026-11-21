@@ -95,9 +95,11 @@ interface IShellService {
      * the answer here before the first call that needs the runtime.
      *
      * [url] must be an https URL and [sha256] 64 lowercase hex characters, or
-     * this throws IllegalArgumentException. The checksum is still checked
-     * against the downloaded bytes, so a wrong or hostile answer fails the
-     * install rather than running something else.
+     * this throws IllegalStateException. The checksum must also equal the pin
+     * compiled into this build (the one runtime it will install), or the
+     * install is refused: a pushed URL chooses where the bytes come from, never
+     * which bytes they are. The checksum is checked against the downloaded
+     * bytes as well.
      *
      * Optional: without it the companion asks the backend itself. Calling it
      * repeatedly is allowed; the most recent answer wins.
