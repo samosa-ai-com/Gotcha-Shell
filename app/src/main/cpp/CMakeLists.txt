@@ -1,6 +1,8 @@
 # Adapted from Mobile-Harness (https://github.com/techjarves/Mobile-Harness),
 # MIT licence, see app/src/main/assets/licenses/mobile-harness-MIT.txt.
-# Builds PRoot (GPL-2.0), talloc (LGPL-3.0) and libandroid-shmem (BSD-3).
+# shellspawn (ours) is always built. PRoot (GPL-2.0), talloc (LGPL-3.0) and
+# libandroid-shmem (BSD-3) are built only for local debug work; the shipped
+# app downloads them at first use (docs/licensing.md).
 cmake_minimum_required(VERSION 3.22.1)
 project(gotcha_shell_native C ASM)
 
@@ -8,12 +10,30 @@ if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Gotcha Shell supports only arm64-v8a")
 endif()
 
+# PRoot, talloc and libandroid-shmem are GPL-2.0, LGPL-3.0 and BSD-3. They
+# are NOT part of the shipped APK: the app downloads them at first use and
+# runs PRoot as a separate process (see docs/licensing.md). Only a local
+# debug build made with -PbundleProot=true compiles them, so that a developer
+# can work offline. Never turn this on for anything anyone else receives.
+option(GOTCHA_BUNDLE_PROOT "Build and package PRoot, talloc and libandroid-shmem" OFF)
+
 set(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
 set(PROOT_ROOT "${PROJECT_ROOT}/third_party/proot/src")
 set(SHM_ROOT "${PROJECT_ROOT}/third_party/libandroid-shmem")
 set(TALLOC_ROOT "${PROJECT_ROOT}/third_party/talloc")
 
 add_library(shellspawn SHARED shell_spawn.c)
+# 16 KB-aligned LOAD segments, for phones with a 16 KB page size.
+target_link_options(shellspawn PRIVATE "-Wl,-z,max-page-size=16384")
+
+if(NOT GOTCHA_BUNDLE_PROOT)
+    message(STATUS "GOTCHA_BUNDLE_PROOT=OFF: PRoot, talloc and libandroid-shmem are not built")
+    return()
+endif()
+
+if(NOT EXISTS "${PROOT_ROOT}/cli/cli.c")
+    message(FATAL_ERROR "third_party/proot is empty; run: git submodule update --init --recursive")
+endif()
 
 add_library(talloc SHARED "${TALLOC_ROOT}/talloc.c")
 target_include_directories(talloc PUBLIC "${TALLOC_ROOT}")
@@ -135,6 +155,6 @@ add_custom_command(TARGET prootloader-carrier POST_BUILD
 
 # The loader is copied verbatim into libprootloader.so, so it needs the same
 # flexible-page-size alignment as the shared-library carrier targets.
-foreach(target shellspawn talloc android-shmem prootloader proot proot-carrier prootloader-carrier)
+foreach(target talloc android-shmem prootloader proot proot-carrier prootloader-carrier)
     target_link_options(${target} PRIVATE "-Wl,-z,max-page-size=16384")
 endforeach()
