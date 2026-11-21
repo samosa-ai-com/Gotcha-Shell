@@ -42,9 +42,11 @@ jobs:
         with:
           # main's history, to check the tag is on it.
           fetch-depth: 0
-          # PRoot and libandroid-shmem are submodules; the release has to be
-          # built from (and traceable to) the exact commits recorded here.
-          submodules: recursive
+          # No submodules: a release build does not compile PRoot,
+          # libandroid-shmem or talloc at all. They are downloaded by the app
+          # at first use from the Samosa backend, which serves a signed URL for
+          # samosa-ai-com/gotcha-proot-dist, the public source of the bundle.
+          # See docs/licensing.md.
 
       - name: Refuse to publish from a public repository
         env:
@@ -94,12 +96,14 @@ jobs:
           fi
           {
             echo
-            echo "### Third-party sources in this build"
+            echo "### Third-party code and the Linux runtime"
             echo
             echo "Built from commit \`$(git rev-parse --short HEAD)\` of this repository."
-            echo "PRoot (GPL-2.0) and talloc (LGPL-3.0-or-later) are built from \`third_party/\` with the CMake files in \`app/src/main/cpp/\`; local changes are listed in \`third_party/README.md\`."
+            echo "This APK contains no GPL or LGPL code. The Linux runtime (PRoot, GPL-2.0; talloc, LGPL-3.0-or-later; libandroid-shmem, BSD-3-Clause) is downloaded by the app on first use through the Samosa backend; its complete corresponding source is https://github.com/samosa-ai-com/gotcha-proot-dist. See \`docs/licensing.md\`."
             echo
-            git submodule status --recursive | sed 's/^[ +-]*\([0-9a-f]*\) \(.*\)$/- `\2` at `\1`/'
+            echo "Runtime bundle resolved by this build from:"
+            grep -hE 'const val (DEFAULT_BASE_URL|LATEST_PATH)' app/src/main/java/com/gotcha/shell/runtime/RuntimeSource.kt \
+              | sed 's/^/    /'
           } >> release_notes.md
 
       - uses: actions/setup-java@v5
@@ -182,12 +186,25 @@ jobs:
             echo "::error::APK is marked debuggable"
             exit 1
           fi
-          for lib in libproot.so libprootloader.so libtalloc.so libandroid-shmem.so libshellspawn.so; do
-            if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
-              echo "::error::APK is missing lib/arm64-v8a/$lib"
+          # The licence boundary (docs/licensing.md). PRoot is GPL-2.0 and is
+          # downloaded at first use; none of these may be in the APK. The
+          # Gradle task checkReleaseApkLicences checks the same thing during
+          # the build; this is the second lock, on the published artefact.
+          for lib in libproot.so libprootloader.so libtalloc.so libandroid-shmem.so; do
+            if unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
+              echo "::error::APK contains lib/arm64-v8a/$lib. PRoot and its libraries are GPL/LGPL and must never ship in the APK (docs/licensing.md)."
               exit 1
             fi
           done
+          if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/libshellspawn.so"; then
+            echo "::error::APK is missing lib/arm64-v8a/libshellspawn.so"
+            exit 1
+          fi
+          if unzip -l "$APK" | grep -c 'lib/arm64-v8a/' | grep -qv '^1$'; then
+            echo "::error::The APK has native libraries other than libshellspawn.so:"
+            unzip -l "$APK" | grep 'lib/arm64-v8a/'
+            exit 1
+          fi
 
           # A release build accepts only Gotcha with the release certificate.
           # The test client's package and the debug certificate belong to the
