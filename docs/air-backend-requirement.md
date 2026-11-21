@@ -1,196 +1,249 @@
 # Backend requirement: the Linux runtime download
 
-For whoever owns the Samosa backend (`AIR-Gotcha`, `air-auth-manager`).
-Written 2026-11-20. **Documentation only.** Nothing here is a change to the
-AIR repository and nothing here is built yet; the AIR side is that owner's
-decision.
+For whoever owns `AIR-Gotcha`, `air-auth-manager`. Revised after `84d7b69`.
+This is the proposed backend contract; the companion implementation is present
+(`app/src/main/java/com/gotcha/shell/runtime/RuntimeSource.kt:171`), but the live
+backend/ingress has not been verified (OQ1). No production code changes here.
 
-The companion APK endpoint is specified separately in
-[backend-download-spec.md](backend-download-spec.md). This file covers the
-smaller second artifact: the Linux runtime that Gotcha Shell downloads after
-it is installed. Why it is separate from the APK, and why it must not be in
-the APK, is in [licensing.md](licensing.md).
+Keep this document separate from the APK contract. The
+[shared conventions](backend-download-spec.md#shared-conventions-for-the-two-artefacts)
+in `backend-download-spec.md` are authoritative for route ownership, method
+handling, errors, security and logging. This file supplies the runtime-specific
+wire shape, capability authorization, origin, cache and limits. Implementation
+sequence and open questions: [shell-download-plan.md](shell-download-plan.md).
 
 ## What the phone needs, and from whom
 
-The runtime is PRoot (GPL-2.0), its loader, talloc (LGPL-3.0) and
-libandroid-shmem (BSD-3), about 250 KB in total. It lives in the private
-repository `samosa-ai-com/gotcha-proot-dist`, which becomes public at release.
+The runtime contains PRoot, its loader, talloc and libandroid-shmem; those
+binaries do not ship in the proprietary APK under the repository's licensing
+boundary (`docs/licensing.md:11`, `:51`; `app/build.gradle.kts:158`). The
+release workflow rejects the four libraries and requires only `libshellspawn.so`
+as native code (`.github/workflows/release.yml:193`). Runtime notices and
+`SOURCE.txt` travel with the runtime (`docs/licensing.md:55`).
 
-While it is private, an app cannot fetch it: a release asset of a private
-repository needs a credential, and no GitHub token is put on a phone. So:
+**Hard release gate:** no build that downloads the bundle may leave the
+organisation, testers included, until `samosa-ai-com/gotcha-proot-dist` is public
+and recipients can reach the corresponding source on the same day
+(`docs/licensing.md:61`). Public visibility/source completeness has not been
+verified in this revision: OQ5 blocks external distribution. AIR caching or a
+temporary URL does not satisfy this gate while the source repository is private.
 
-- The backend holds a read-only, repo-scoped GitHub token. It never leaves
-  the server.
-- Gotcha, which holds the user's Samosa session, asks the backend for the
-  runtime and receives a temporary download URL.
-- Gotcha hands that URL to the companion over Binder. The companion
-  downloads the bytes, verifies the SHA-256 compiled into its own APK,
-  installs them, and reports progress.
-- Gotcha is the normal caller: it has the Samosa session. But **the companion
-  also asks this endpoint directly** when nothing was pushed, built with
-  `-PbackendBaseUrl=` (default `https://api.samosa-ai.com`). That request is
-  unauthenticated, so the endpoint must either serve it or refuse it with a
-  4xx the companion can report — it must not hang. The companion holds no
-  token either way; the interface stays one-way.
+The supported planned delivery path is:
 
-```
-Gotcha ──Bearer session──► AIR  GET /gotcha/shell/runtime/latest
-                            │  tier check, then read-only GitHub token
-                            ▼
-                          GitHub private release asset
-                            │
-AIR ◄───────────────────────┘  { version, url, sha256 }
- │
- └──► Gotcha ──Binder: installRuntime(source, callback)──► Gotcha Shell
-                                                             │
-                          HTTPS GET url (no auth) ───────────►│
-                                                             ▼
-                                              sha256 == pin in APK, install,
-                                              progress in notification
+```text
+Gotcha session -> GET /gotcha/shell/runtime/latest -> AIR checks account/tier
+AIR -> {version, url, sha256} -> Gotcha.offerRuntime(version, url, sha256)
+Gotcha -> installRuntime(callback) -> companion GET url (capability only)
+AIR -> stored-subject account/tier check -> verified disk cache -> gzip bytes
+companion -> metadata equals compiled pin -> bytes equal compiled pin -> install
 ```
 
-**Not a licence control.** The bundle is GPL software and becomes public at
-release; anyone may have it then. The tier check below is the same delivery
-gate the companion APK already goes through, because the private thing is the
-repository, not the software.
+The existing service already has `offerRuntime` and `installRuntime`, and
+reports interface **6**, not 3 (`ShellService.kt:230`, `:254`, `:376`). Use those
+methods; do not change Binder for this backend work. The version and digest
+checks run before download, and the digest is checked again on the archive
+(`ProotInstaller.kt:61`, `:64`, `:86`; runtime filenames below abbreviate
+`app/src/main/java/com/gotcha/shell/runtime/`).
+
+**Actual fallback versus proposed policy:** the companion also calls the
+metadata endpoint directly without Authorization when no pushed source is usable
+(`ShellService.kt:48`; `RuntimeSource.kt:82`, `:173`, `:188`). This conflicts
+with session-gated issuance. The deterministic fail-closed answer is **401**;
+no public token minting and no session copied into the companion. OQ4 asks the
+owner to accept that pushed delivery is required, or commission a separate public
+runtime-discovery design. Do not claim the fallback works under this spec.
+`docs/licensing.md:85` says the companion never calls the backend; that prose is
+stale relative to the cited call site. Its public-source release gate and pin
+rule remain binding. Becoming public does not automatically change the configured
+backend fallback into a GitHub source (`RuntimeSource.kt:89`, `ShellService.kt:49`).
 
 ## Request
 
 `GET /gotcha/shell/runtime/latest`
 
-- **Auth:** the same session dependency as
-  `GET /v1/gotcha/shell/release` (`dependencies.get_current_user`). Missing,
-  invalid, expired or revoked sessions and erased users: 401. Banned or
-  deactivated accounts keep their existing 403 codes.
-- **Tier:** server-side `User.tier` against `SHELL_ALLOWED_TIERS`
-  (default `pro,influencer`). The client never supplies a tier. `premium`
-  and `free` are refused by default, exactly as for the APK.
-- **Parameters:** none. The app does not choose a version; it verifies what
-  it is given against its own pin. A future `version` parameter would need a
-  defined answer for an unknown version.
-- **Rate limit:** suggested 12 authenticated requests per user per rolling
-  hour, counted separately from the APK endpoints.
-- **Headers:** `Cache-Control: private, no-store`,
-  `Referrer-Policy: no-referrer`.
+- **Auth:** `dependencies.get_current_user` in auth-manager, with missing bearer
+  normalized to 401, as for APK issue. This dependency verifies JWT and loads
+  user/account state (`AIR/air-auth-manager/dependencies.py:51`). Fresh `User.tier`
+  must be in `SHELL_ALLOWED_TIERS` (planned default `pro,influencer`).
+- **Parameters:** none. Do not let a caller choose a URL, user id, tier or asset.
+- **Version selection:** despite the compatibility name `latest`, use the
+  configured **supported pin**, not GitHub's moving `/releases/latest`. Set
+  `SHELL_RUNTIME_VERSION=5.1.107.91-1` and `SHELL_RUNTIME_SHA256` to the value
+  in `Proot.kt:72` and `:73`. Resolve that exact tag. Retain its asset forever
+  while its APK is supported; never replace bytes under a tag/version.
+- **Rate limit:** 12 authenticated requests per subject per 3,600-second
+  first-request counter window, separate from APK limits. Count failed eligible
+  requests as well; do not mint unlimited grants on retries.
+- **Headers:** `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`.
+
+**Version-skew rule:** the current no-parameter endpoint supports one pin only.
+Do not advance its configured pin while supported clients require the old one.
+An old token always keeps its old bytes, but that alone does not let an old APK
+obtain a fresh token after a pin change. Before a second supported pin, define
+version negotiation and update Gotcha in a separate contract revision; until
+then freeze the configured pin. A mismatch fails installation; never weaken the
+compiled check to make rollout succeed (`ProotInstaller.kt:61`, `:64`).
 
 ## Success: 200
 
 ```json
 {
   "version": "5.1.107.91-1",
-  "url": "https://<samosa-origin>/gotcha/shell/runtime/<opaque-token>",
+  "url": "https://api.samosa-ai.com/gotcha/shell/runtime/<opaque-token>",
   "sha256": "d68b054711b30eda10fa232de4597838a8a790a3274e1008b9af21bba6da459e"
 }
 ```
 
-**Exactly these three keys, every value a JSON string.** The companion's parser
-rejects a number where a string is expected, an unknown shape, a duplicate key
-and a trailing comma. Extra keys are ignored, so you may add fields for
-debugging, but these three must be present and string-typed. There is no
-`download_url` and no `size_bytes`: the field is `url`, and the size limit is
-the client's own.
+Exactly these three string fields. No numeric size/expiry fields and no debugging
+extras. `RuntimeSource.kt:217` consumes these keys through the string-only parser
+(`JsonStrings.kt:35`). The URL is absolute because `RuntimeBundle` validates and
+passes it directly to the downloader (`RuntimeSource.kt:17`; `ProotInstaller.kt:73`).
+The planned APK response remains different by design; do not unify the serializers.
 
 | Field | Meaning |
 |---|---|
-| `version` | `<proot version>-<bundle revision>`, the tag of the release the bytes come from; for example `5.1.107.91-1` |
-| `sha256` | SHA-256 of the exact archive, 64 lowercase hex characters. **It must equal `Proot.PINNED_SHA256`, compiled into the companion APK, or the companion refuses the download before fetching a byte.** A different value is an error, never an upgrade. |
-| `url` | absolute `https://` URL that returns the bytes with no credential and expires |
-| `size_bytes` | **not sent.** The companion caps the body itself (4 MB). |
+| `version` | exact configured runtime tag; must match `Proot.PINNED_VERSION` |
+| `sha256` | exact archive digest; must equal `Proot.PINNED_SHA256` compiled into the signed APK; backend configuration never replaces this authority |
+| `url` | `SHELL_PUBLIC_ORIGIN` + `/gotcha/shell/runtime/` + random token; HTTPS, AIR-owned, no redirects |
 
-There is no `expires_in_seconds`: the companion expires a pushed URL after ten
-minutes on its own, and a failed download drops it so the next attempt asks
-again.
+`SHELL_PUBLIC_ORIGIN` defaults to `https://api.samosa-ai.com`; validate it as an
+HTTPS origin with no credentials/path/query/fragment. Do not derive it from
+Host or Forwarded headers. Confirm it agrees with both clients (OQ2). Only
+AIR-owned URLs are allowed by this contract: the earlier option to return a
+GitHub signed URL is withdrawn. GitHub redirects may be followed inside AIR
+with Authorization stripped, as in the shared APK origin rules.
 
-**The temporary URL.** Two shapes are acceptable to the client:
-
-1. An AIR-owned opaque path, resolved against the same configured Samosa
-   origin, minted with `secrets.token_urlsafe(32)` and stored in Redis with a
-   short TTL. Recommended: bytes stay on the VPS, the URL is short, and the
-   GitHub token never appears in any response.
-2. A GitHub signed asset URL obtained with the read-only token. Also
-   acceptable while the repository is private, and the reason the URL is
-   described as "signed". It must be handed over already signed: the phone
-   sends no `Authorization` header and follows no authenticated API call.
-
-In both cases the final response after any redirect must be a plain `200`
-with the archive bytes. The client requires `https` and sends no credentials.
+The server token lasts **3,600 seconds**. The companion separately expires its
+in-memory pushed source after **10 minutes** (`RuntimeSource.kt:166`) and clears
+it on a download exception (`ProotInstaller.kt:81`). These are different clocks;
+use never extends the Redis TTL. Gotcha must reissue/re-offer immediately before
+each install retry. A fallback after clear still receives 401 until Gotcha
+supplies a new source; there is no automatic authenticated retry in the companion.
 
 ## Serve endpoint
 
-`GET /gotcha/shell/runtime/{token}` (shape 1 above)
+`GET /gotcha/shell/runtime/{token}`
 
-- 200 with the archive, `Content-Type: application/gzip`, exact
-  `Content-Length`, `Content-Disposition: attachment; filename="gotcha-proot-<version>-arm64-v8a.tar.gz"`,
-  `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`.
-- The token is reusable until it expires, so a retry costs no new request.
-  It is bound to the user it was issued to, and a new release does not change
-  what an existing token resolves to.
-- Range requests may be refused with 416; the client restarts from zero. A
-  200 with the whole body is the simple, correct answer.
-- HEAD and other methods: 405 with `Allow: GET`.
+Register literal `/runtime/latest` before this dynamic route. Both belong to
+the root `/gotcha/shell` family, outside the hub's `/v1/{path:path}` catch-all
+(`AIR/air-auth-manager/routes/proxy_routes.py:563`). Use the shared method guards
+and register the router before that catch-all (`AIR/air-auth-manager/main.py:536`).
+
+- Require a valid runtime capability; **do not require `get_current_user` here**.
+  The companion's download carries no Authorization (`Download.kt:30`).
+- The record stores the hub user id that authorized issuance. Load that subject
+  afresh from the auth DB and recheck existence, banned/disabled status and
+  current tier; repeat after a slow cache fill. Erased/missing subject: 401;
+  banned/disabled: existing 403 code; downgraded: 403 `SHELL_NOT_IN_PLAN`.
+- Possession authorizes retrieval on behalf of the stored subject. It does NOT
+  prove holder identity, device binding or session validity. Logout alone is
+  not runtime-capability revocation; expiry/account/tier changes are enforced.
+  APK serve still requires a matching session. Never merge token namespaces.
+- Return 200 `application/gzip`, exact `Content-Length`,
+  `Content-Disposition: attachment; filename="gotcha-proot-5.1.107.91-1-arm64-v8a.tar.gz"`
+  (use the validated pinned version), `Cache-Control: private, no-store`,
+  `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
+  `Accept-Ranges: none`. No Location or upstream URL.
+- Reuse allowed until expiry; no TTL refresh, no consumption. HEAD/other methods:
+  405 `Allow: GET`; Range or If-Range: 416, never partial 206.
+- Expiry/downgrade after headers need not interrupt an in-flight transfer;
+  a new GET rechecks. A partial transfer is discarded and retried from zero.
+
+## Token, origin and cache
+
+These are new implementation requirements, not claims about a running service.
+
+| Resource | Exact setting / key / rule |
+|---|---|
+| Token | `shell:runtime:download:v1:<sha256-of-token>`; `secrets.token_urlsafe(32)`; `SET NX EX 3600` |
+| Stored JSON | `{kind: "runtime", user_id, version, release_id, asset_id, sha256, size_bytes, issued_at}`; same strict types as APK grant, `size_bytes` server-only |
+| Metadata | `shell:runtime:release:v1:<version>`; validated exact-tag pin, TTL 600 |
+| Rate keys | `shell:runtime:rate:v1:issue:<user_id>` (12/hour), `shell:runtime:rate:v1:serve:<user_id>` (40/hour); atomic increment/first expiry 3600 |
+| GitHub repository | fixed `samosa-ai-com/gotcha-proot-dist`; never selected by request |
+| Exact release API | `/repos/samosa-ai-com/gotcha-proot-dist/releases/tags/5.1.107.91-1` for the current configured pin |
+| Archive name | proposed `gotcha-proot-<version>-arm64-v8a.tar.gz`; confirm exact published asset/tag in OQ5 before enabling; do not guess a different asset |
+| Digest | server config must equal approved APK pin; hash fetched bytes against it; no checksum-asset filename is assumed |
+| Cache | `SHELL_RUNTIME_CACHE_DIR=/var/lib/air-gotcha/shell-runtime`; `<sha256>.tar.gz` plus unique partials and locks |
+| Host path | `/srv/samosa/data/air-gotcha/app-var/shell-runtime`, using existing parent mount (`AIR/compose.vps.yml:113`) |
+| Limits | `SHELL_RUNTIME_CACHE_MAX_BYTES=67108864` (64 MiB), `SHELL_RUNTIME_MAX_BYTES=4194304` (4 MiB), separate from APK quota |
+| Enable | `SHELL_RUNTIME_DOWNLOAD_ENABLED=false` by default; independent of APK switch |
+| Credential | `GOTCHA_RUNTIME_GITHUB_TOKEN`, read-only contents access scoped solely to `samosa-ai-com/gotcha-proot-dist`; unset/blank -> 503, even warm cache |
+| Other settings | `SHELL_RUNTIME_ISSUE_LIMIT_PER_HOUR=12`, `SHELL_RUNTIME_SERVE_LIMIT_PER_HOUR=40`; existing `AUTH_MANAGER_REDIS_URL` |
+
+Use the same verified-fill/locks/fsync/atomic-rename/active-fd eviction rules as
+the APK, with separate paths, quota and error translation. Metadata failure or
+cache miss plus GitHub down: 503. Valid grant plus verified disk hit: 200 during
+upstream outage, unless disabled/account disallowed. Never stream unverified
+origin bytes. Delete failed partials; disk full/concurrent fill timeout: 503.
+Origin connects in 10s, per-read 30s, total fill deadline 300s; lock wait 60s.
+Do not extract the runtime on AIR for serving; archive safety remains the
+companion's job (`ProotInstaller.kt:128`). Validate size using GitHub metadata
+and actual byte count, even though size is not sent in the JSON response.
 
 ## Errors
 
-| Status | Body | When |
-|---|---|---|
-| 401 | existing session error | no valid session, revoked session, erased account |
-| 403 | `{"detail":{"code":"SHELL_NOT_IN_PLAN","message":"…"}}` | current tier not allowed, including a downgrade after issue |
-| 403 | existing `ACCOUNT_BANNED`, `ACCOUNT_DEACTIVATED` | account state |
-| 404 | `{"detail":{"code":"SHELL_RUNTIME_INVALID","message":"…"}}` | token absent, expired, malformed or issued to another user |
-| 405 | `{"detail":"Method Not Allowed"}` with `Allow: GET` | HEAD or any non-GET method |
-| 416 | `{"detail":{"code":"SHELL_RANGE_UNSUPPORTED","message":"…"}}` | Range or If-Range |
-| 429 | `{"detail":"Shell runtime rate limit exceeded"}` with `Retry-After` | per-user limit |
-| 503 | `{"detail":{"code":"SHELL_RUNTIME_UNAVAILABLE","message":"…"}}` | disabled, no token configured, GitHub failure, missing asset, Redis or DB unavailable, disk full |
+Shared codes and bodies come from
+[the family error table](backend-download-spec.md#shared-errors-all-four-endpoints-where-applicable).
 
-Auth and account failures come before token and tier errors. User binding
-comes before the tier check on serve. Any non-200 is a hard failure on the
-phone: the shell stays "not installed" and shows the message; there is no
-fallback copy to fall back to, by design.
+| Status | Code / body | Runtime-specific meaning |
+|---|---|---|
+| 401 | existing session error / `{"detail":"User no longer exists"}` | issue lacks valid session (including companion fallback), or capability subject erased/missing |
+| 403 | `SHELL_NOT_IN_PLAN`, `ACCOUNT_BANNED`, `ACCOUNT_DEACTIVATED` | current subject state, including change since issue |
+| 404 | `SHELL_DOWNLOAD_INVALID` | missing/expired/malformed/wrong-artefact token; no claim of wrong-holder detection |
+| 405 | `{"detail":"Method Not Allowed"}` + `Allow: GET` | non-GET |
+| 416 | `SHELL_RANGE_UNSUPPORTED` | Range/If-Range |
+| 429 | `{"detail":"Shell download rate limit exceeded"}` + `Retry-After` | separate runtime issue/serve counter exceeded |
+| 503 | `SHELL_RELEASE_UNAVAILABLE` | disabled, missing credential, origin/cache/Redis/DB failure, unsupported configured pin |
+
+For coded errors use `{"detail":{"code":"CODE","message":"…"}}`.
+Runtime serve order: method -> disable -> token -> stored subject -> tier ->
+rate -> Range -> cache -> token/subject/tier recheck -> stream. Issue uses
+session -> disable -> fresh account/tier -> rate -> metadata -> mint.
+Do not return JWT-shaped 401 just because the runtime downloader has no bearer.
+Any non-200 fails the companion download (`Download.kt:42`); error messages must
+never include URLs/tokens. A post-header read failure truncates bytes, not JSON.
 
 ## Secrets and logging
 
-- The GitHub token is read-only and scoped to `gotcha-proot-dist` alone. It
-  is never returned, never logged, and never put in a URL.
-- The signed or opaque download URL is a bearer credential for its lifetime.
-  Do not log it, do not echo it in an error body, and do not include it in a
-  redirect that leaves the Samosa origin unnecessarily. Keep the TTL as short
-  as a 250 KB download allows.
-- Log the user id, version, event and status only.
-- Do not accept a URL from the client. The backend chooses the origin; the
-  phone's job is to check the bytes.
+Apply the shared logging ban to runtime metadata bodies, `/runtime/{token}`
+paths, upstream signed URLs, credentials, trace attributes and Android logs.
+Redact before formatting; log only user id, version, event and status. A runtime
+URL is a bearer capability even though the companion stores no session. Do not
+print it while diagnosing `offerRuntime`. Never use the APK GitHub credential
+for the runtime repository or broaden either credential to both repositories.
 
-## Client-side rules the backend does not need to guarantee
+## Client-side rules the backend does not replace
 
-These are the companion's job, and the backend must not assume them away:
+- Pin equality before fetch and hash equality before unpack are implemented in
+  `ProotInstaller.kt:61`, `:86`; the backend cannot rotate the compiled pin.
+- Archive cap 4 MiB, expanded cap 16 MiB, bounded extraction in
+  `ProotInstaller.kt:235`; HTTPS checks in `Download.kt:90`.
+- Pushed URL cache is 10 minutes (`RuntimeSource.kt:166`), not the server TTL.
+- Interface 6 integration in Gotcha is a separate prerequisite described by
+  `docs/gotcha-changes.md:10`, `:62`, `:85`; do not add companion credentials,
+  runtime licence checks, Binder methods, permissions, or exported components.
 
-- The compiled-in SHA-256 is authoritative. A `sha256` from this endpoint is
-  checked for shape (64 hex characters) and then must equal the pin; it never
-  replaces it. A compromised backend can refuse service or point at another
-  host, but it cannot choose what runs on the phone.
-- `https` only, no credentials on the download, a size cap, and a hard
-  failure on any status other than 200.
-- The bytes are unpacked into a private directory and executed only after
-  the hash matches. The download's own progress is shown by the companion;
-  Gotcha mirrors it.
+## Tests worth having
 
-## What this does not change
+- Literal `/runtime/latest` selects issue, not token; canonical APK/runtime
+  routes never enter proxy; retired `/v1/gotcha/shell/*` -> 404.
+- Session issue: pro/influencer 200 (three strings), free/premium 403;
+  unauthenticated companion lookup 401, not 200 or a hung request.
+- Serve: valid token and no Authorization 200; stored-user downgrade 403;
+  erased subject 401; stolen token demonstrates possession semantics, not a
+  fictitious wrong-user comparison. APK token on runtime route -> 404 and vice versa.
+- Reuse 200 without TTL extension; expiry 404; HEAD 405; Range 416; limits 429;
+  missing credential/disabled with warm cache 503; Redis/DB unavailable 503.
+- Version/digest mismatch never installs on companion; current configured pin
+  stays fixed when GitHub latest changes; old tokens stay pinned.
+- Corrupt/partial archive, disk full, concurrent fill, GitHub outage on miss,
+  log-redaction and runtime/APK cache isolation: same cases as the APK plan.
 
-- The AIR repository's code, deployment or ingress. Those are the backend
-  owner's calls, and the open questions in
-  [backend-download-spec.md](backend-download-spec.md) apply equally here.
-- GPL compliance. A temporary URL is delivery, not an offer of source: the
-  repository must be public, with the bundle's `SOURCE.txt` resolving, before
-  any build that uses it is handed to anyone outside Samosa AI. See
-  [licensing.md](licensing.md).
-- The Pro check in Gotcha (`ShellEntitlement`) and the rule that the
-  companion does no licence check of its own.
+## Open questions and scope
 
-## Consequence for the app plan
-
-`docs/implementation-plan-closed-source.md` assumed a public release asset
-that the app could fetch lazily on first spawn from a URL constant. With a
-private repository that is only true after release. Until then the URL has to
-arrive from Gotcha, so the runtime install is a step Gotcha drives, not a
-side effect of the first spawn. The compiled-in URL stays as the fallback for
-the public repository and for local debug builds.
+OQ1 ingress, OQ2 actual build origins (companion default now known), OQ3 existing
+Gotcha runtime gate, OQ4 unauthenticated metadata fallback policy, OQ5 public
+source/release-asset verification. Exact reads are in the plan's Open questions.
+Do not enable external distribution until OQ5 is cleared or runtime rollout
+until OQ4 has an accepted delivery path. This spec changes neither the companion
+pin nor the repository's licensing policy (`docs/licensing.md:61`, `:89`).

@@ -1,6 +1,6 @@
 # Gotcha Shell download implementation plan
 
-Planning snapshot: 2026-11-20. No production implementation is included.
+Planning revision: based on development merge `0688887` after `84d7b69`. No production implementation is included.
 The companion repository owns this document and the
 [backend contract](backend-download-spec.md). Paths prefixed `AIR/` mean
 `/home/rishabh/github_projects/AIR-Gotcha/`; paths prefixed `Gotcha/` mean
@@ -8,19 +8,47 @@ The companion repository owns this document and the
 Future implementation commands below are instructions, not checks already run.
 Do not run deployment commands or access private secrets to implement this plan.
 
+## Revisions since 83c087e
+
+This is an in-place revision of the original plan, retaining the APK task flow,
+cache design and skeletons. Requirements below are proposed implementation work;
+source facts carry citations. `ShellService.kt` abbreviates
+`app/src/main/java/com/gotcha/shell/ShellService.kt`; `RuntimeSource.kt`,
+`Proot.kt`, `ProotInstaller.kt`, `Download.kt` and `JsonStrings.kt` abbreviate
+files under `app/src/main/java/com/gotcha/shell/runtime/`.
+
+| Reviewed change | Effect on this plan and why |
+|---|---|
+| `5a43be9` licensing change | Proprietary root licence replaces AGPL (`LICENSE:1`, `docs/licensing.md:11`). Preserve the separate-process boundary; replace the stale assumption that runtime notices/binaries ship in the APK. |
+| `cb1be31` runtime plan/audit/contract | Add a second artefact and reconcile its contract with the APK. Treat historical review findings as time-scoped evidence, not current code facts (`docs/completeness-review.md:3`, `docs/security-audit.md:36`). |
+| `e2c01b7` runtime downloader; `5e36647` first-use wiring | Runtime metadata is `{version,url,sha256}`, root path `/gotcha/shell/runtime/latest`, optional Authorization (`RuntimeSource.kt:80`, `:188`, `:217`); preserve that compiled path and normalize the planned APK paths to the same root family. |
+| `e5690ce` packaging/CI guards | APK has only `libshellspawn.so` as native code; Gradle rejects named runtime libraries and CI checks native entries (`app/build.gradle.kts:158`, `.github/workflows/release.yml:193`). Add explicit release-gate checks, not runtime packaging work. |
+| `959c186` pin/integrity fixes | Compiled `Proot.PINNED_SHA256` and version are authoritative before fetch; bytes checked again afterward (`Proot.kt:72`, `ProotInstaller.kt:61`, `:86`). Runtime metadata/cache must resolve that approved pin, never rotate it remotely. Interface is already 6 (`ShellService.kt:376`). |
+| `db07340` release/notices | VersionCode 5 / 0.2.0 and split notices replace 4 / 0.1.2 (`app/build.gradle.kts:73`, `docs/licensing.md:18`, `CHANGELOG.md:3`). Update examples and licence assumptions. |
+| `8518783` completeness/Gotcha review | Gotcha needs interface copy/pin and runtime push/install integration (`docs/gotcha-changes.md:10`, `:62`, `:85`). Add dependent tasks; do not present earlier review's missing-pin finding as still open. |
+| `84d7b69` PR fixes | Refusals use `check`, failed download clears pushed URL, fallback network call outside monitor, composite release tasks guarded (`ProotInstaller.kt:61`, `:81`, `RuntimeSource.kt:147`, `app/build.gradle.kts:43`). Test current behavior instead of reimplementing fixes. |
+| Current build-origin evidence | OQ2 partly answered: property/default at `app/build.gradle.kts:35`, emitted in debug/release at `:106`, `:118`, used at `ShellService.kt:49`. Actual overrides remain unverified. |
+| Newly explicit auth/release blockers | Anonymous metadata fallback returns 401 under tier-gated issuance (OQ4); runtime serve must accept its capability without a session. No external distribution before public corresponding source, testers included (`docs/licensing.md:61`; OQ5). |
+
+The merge observed here is `0688887` (PR #3), not the approximate merge id in
+the request; verify with `git show --no-patch --oneline 0688887`. No production
+code, secrets or running service state is changed by this revision.
+
 ## Goal
 
 Let an eligible Gotcha user download the signed companion through AIR, with
 GitHub as the private origin and a verified VPS disk cache. Make authorization,
 retry behavior, version binding and failure handling deterministic. Implement
-no runtime licence, no companion entitlement code and no Binder change: v3 stays.
+no runtime licence or companion entitlement code. No new Binder change: the
+implemented interface is now v6 (`ShellService.kt:376`), which Gotcha must adopt
+as described in `docs/gotcha-changes.md:10`. This revision does not roll it back.
 
 ## Decisions
 
 1. AIR issues a cryptographically random opaque token, not a JWT, using
    `secrets.token_urlsafe(32)` (256 bits). Store only its hash as a Redis key.
    Lifetime is exactly 3,600 seconds, never sliding.
-2. Both public endpoints use the Samosa session JWT dependency in
+2. Both APK endpoints use the Samosa session JWT dependency in
    **auth-manager**, not gateway API-key authentication. The serve endpoint
    additionally requires the download token bound to that session's user id.
 3. Eligible tiers default to `pro,influencer`, configurable by
@@ -36,7 +64,14 @@ no runtime licence, no companion entitlement code and no Binder change: v3 stays
    signature permission and per-call package/certificate checks unchanged.
 7. This plan chooses conservative defaults for retry limits/cache capacity;
    these are implementation choices, not claims about current production.
-8. Existing runtime gating conflicts with the new decision; OQ3 is a migration
+8. Runtime issue uses the same session/tier gate. Runtime serve uses its own
+   opaque capability without a session, and rechecks the stored subject's current
+   account/tier. It is subject-bound, not proof of holder identity. The existing
+   companion sends no session (`RuntimeSource.kt:82`, `ShellService.kt:48`).
+9. Use one root `/gotcha/shell` family. Retire the planned `/v1/gotcha/shell/*`
+   APK paths with explicit 404 guards; never redirect a capability. Keep separate
+   APK/runtime serializers and namespaces. Details in the shared conventions.
+10. Existing runtime gating conflicts with the new decision; OQ3 is a migration
    question, not permission to redesign the accepted distribution architecture.
 
 ## Current state (with file:line citations)
@@ -44,10 +79,10 @@ no runtime licence, no companion entitlement code and no Binder change: v3 stays
 | Evidence | What it establishes |
 |---|---|
 | `AGENTS.md:20` onward | Signature permission, caller checks, no shared UID/storage permission/new entry points, targetSdk 28 are hard constraints. |
-| `docs/plan.md:162`, `:171`, `:180`, `:195` | Earlier design put tier/offline gating in Gotcha and private APK distribution in the backend; no companion licence. Runtime policy predates this decision. |
-| `app/build.gradle.kts:36`, `:37`, `:38`, `:39` | targetSdk 28, versionCode 4, versionName 0.1.2, arm64 only. |
-| `app/src/main/java/com/gotcha/shell/ShellService.kt:246` | Actual interface version is 3; the historical v1 heading in plan.md is not authority to change it. |
-| `.github/workflows/release.yml:37`, `:149`, `:177`, `:205`, `:226` | Release verifies signing/package/version, publishes `Gotcha-Shell.apk` and its SHA-256 file on version tags; manual dispatch only retains a short-lived artifact. |
+| `docs/plan.md:164`, `:173`, `:182`, `:197` | Earlier design put tier/offline gating in Gotcha and private APK distribution in the backend; no companion licence. Runtime policy predates this decision. |
+| `app/build.gradle.kts:72`, `:73`, `:74`, `:75` | targetSdk 28, versionCode 5, versionName 0.2.0, arm64 only. |
+| `app/src/main/java/com/gotcha/shell/ShellService.kt:376` | Actual interface version is 6; no additional interface change is required by this plan. |
+| `.github/workflows/release.yml:37`, `:153`, `:181`, `:222`, `:243` | Release verifies signing/package/version, publishes `Gotcha-Shell.apk` and its SHA-256 file on version tags; manual dispatch only retains a short-lived artifact. |
 | `AIR/server/api/router.py:12`, `AIR/server/api/v1/router.py:11`, `AIR/server/api/v1/me.py:29` | Gateway route is `/v1/me`, not `/me`; its dependency is `user_api_key_auth`. |
 | `AIR/server/core/auth.py:574` and `:576` | Gateway bearer must start `sk-air-`; a session JWT is rejected. Its user record is not the hub's tier authority. |
 | `AIR/server/core/rate_limiter.py` (`_incr_with_ttl`, `check_rpm`) | Atomic counters exist; despite stale fail-open prose, production Redis failure in `check_rpm` raises 503. Do not reuse gateway billing RPM for shell downloads. |
@@ -60,6 +95,9 @@ no runtime licence, no companion entitlement code and no Binder change: v3 stays
 | `AIR/VPS_MIGRATION_PLAN.md:222` through `:225` | Documented public ingress is auth-manager:11734; gateway:11732 is internal. This contradicts the supplied topology assertion. |
 | `Gotcha/app/src/main/java/com/gotcha/auth/SamosaAuthApi.kt:129`, `:143`, `:155` | `/me` uses bearer session at BuildConfig origin; debug BASIC logging includes URLs. It must not log token paths. |
 | `Gotcha/app/src/main/java/com/gotcha/tools/ShellEntitlement.kt:58`, `:59`, `:164`, `:170` | Pro/influencer, 72h runtime grace and session-authenticated `/me` exist already. |
+| `app/build.gradle.kts:35`, `:106`, `:118`; `ShellService.kt:49` | Companion runtime origin default is known and passed to backend source in both build types; overrides still require OQ2 verification. |
+| `Proot.kt:72`; `ProotInstaller.kt:61`, `:86` | Runtime version/digest pin compiled into APK; metadata and bytes must agree. |
+| `docs/licensing.md:11`, `:18`, `:61`; `.github/workflows/release.yml:193` | Proprietary APK, split notices and enforced binary exclusion; external distribution blocked until public source. |
 | `Gotcha/app/build.gradle.kts:48` | `SAMOSA_API_URL` is build-configurable, default `https://api.samosa-ai.example`; source cannot prove a release's configured origin. |
 
 **Defects A and B resolved as far as source permits:** public `/me` is intended
@@ -72,10 +110,18 @@ If live traffic actually goes only to air-proxy, implementation must stop at
 Task 1: neither installing a JWT endpoint there nor opening a host port is an
 acceptable inferred fix.
 
+The historical completeness review predates the pin fix (`docs/completeness-review.md:3`);
+its missing-pin verdict is superseded by `Proot.kt:72` and `ProotInstaller.kt:61`.
+`docs/licensing.md:85` and `docs/gotcha-changes.md:64` describe pushed delivery
+but imply no direct backend call; `ShellService.kt:49` proves the anonymous
+fallback exists. Use OQ4 and this contract for backend authorization, not those
+stale transport claims. The licensing release gate at `docs/licensing.md:61`
+remains unchanged. No claim is made that public source is already available.
+
 ## Target architecture
 
 ```text
-Gotcha session + GET /v1/gotcha/shell/release
+Gotcha session + GET /gotcha/shell/release
   -> existing public /me ingress (verify OQ1)
   -> air-auth-manager shell_routes (before generic /v1 proxy)
   -> get_current_user + current DB tier + issue limiter
@@ -95,7 +141,7 @@ No public absolute URL is constructed from an untrusted Host/Forwarded header.
 
 | Resource | Exact name / schema |
 |---|---|
-| Token | `shell:download:v1:<lowercase SHA-256 of ASCII token>`; JSON `{user_id: string, version: string, release_id: int, asset_id: int, sha256: 64-hex string, size_bytes: int, issued_at: int}`; TTL 3600 |
+| Token | `shell:download:v1:<lowercase SHA-256 of ASCII token>`; JSON `{kind: "apk", user_id: string, version: string, release_id: int, asset_id: int, sha256: 64-hex string, size_bytes: int, issued_at: int}`; TTL 3600 |
 | Metadata | `shell:release:v1:latest`; JSON `{version, release_id, asset_id, sha256, size_bytes}`; TTL 600 |
 | Issue limiter | `shell:rate:v1:issue:<hub-user-uuid>`; integer, first increment sets TTL 3600 |
 | Serve limiter | `shell:rate:v1:serve:<hub-user-uuid>`; integer, first increment sets TTL 3600 |
@@ -111,6 +157,53 @@ empty explicit list means deny all. Reject invalid booleans/negative limits at
 startup. TTLs 3600/600, lock wait 60s and chunk size 64 KiB are constants.
 GitHub connect timeout 10s, per-read timeout 30s, whole fill deadline 300s.
 
+### Runtime extension and shared route rule
+
+Keep two specs with one normative shared conventions section in
+[backend-download-spec.md](backend-download-spec.md#shared-conventions-for-the-two-artefacts).
+All four routes are root `/gotcha/shell/*`. `AIR/air-auth-manager/main.py:535`
+places the `/v1/{path:path}` proxy last (`routes/proxy_routes.py:563`). A named
+`/v1` route placed later would be shadowed; root `/gotcha` cannot match that
+pattern. Explicitly register the new root router before proxy anyway. Register
+literal `/runtime/latest` before `/runtime/{token}` because ordered matching
+would otherwise treat `latest` as a token. Test handlers and methods, not only
+OpenAPI path presence. The retired `/v1/gotcha/shell/*` subtree must get 404
+before proxy; no alias, redirect or upstream forwarding.
+
+Runtime path: Gotcha session -> issue -> `offerRuntime(version,url,sha256)` ->
+companion capability-only GET -> stored-user fresh account/tier -> disk cache ->
+pin-checked install. Existing call sites: `ShellService.kt:230`, `:254`;
+metadata fallback without session: `RuntimeSource.kt:82`. Do not apply the APK
+session-required serve skeleton to the runtime route. OQ4 blocks runtime rollout
+until the owner accepts pushed delivery or separately approves a public design.
+
+| Runtime resource | Exact planned value |
+|---|---|
+| Token | `shell:runtime:download:v1:<sha256-of-token>`; JSON `{kind: "runtime", user_id, version, release_id, asset_id, sha256, size_bytes, issued_at}`; TTL 3600 |
+| Metadata | `shell:runtime:release:v1:<version>`; TTL 600; exact approved tag, not GitHub latest |
+| Counters | `shell:runtime:rate:v1:issue:<user_id>` / `shell:runtime:rate:v1:serve:<user_id>`; TTL 3600; 12 / 40 requests |
+| Cache | `SHELL_RUNTIME_CACHE_DIR=/var/lib/air-gotcha/shell-runtime`; `<sha256>.tar.gz`, unique `.part`, per-digest and global locks |
+| Host path | `/srv/samosa/data/air-gotcha/app-var/shell-runtime`; existing mount `AIR/compose.vps.yml:113` |
+| Enable / credential | `SHELL_RUNTIME_DOWNLOAD_ENABLED=false`; `GOTCHA_RUNTIME_GITHUB_TOKEN` unset; read-only contents, scoped only to `samosa-ai-com/gotcha-proot-dist` |
+| Limits | `SHELL_RUNTIME_CACHE_MAX_BYTES=67108864`, `SHELL_RUNTIME_MAX_BYTES=4194304`, `SHELL_RUNTIME_ISSUE_LIMIT_PER_HOUR=12`, `SHELL_RUNTIME_SERVE_LIMIT_PER_HOUR=40` |
+| Origin | `SHELL_PUBLIC_ORIGIN=https://api.samosa-ai.com`; HTTPS origin only, no userinfo/path/query/fragment; never use Host header |
+| Pin selection | `SHELL_RUNTIME_VERSION=5.1.107.91-1`, `SHELL_RUNTIME_SHA256=d68b054711b30eda10fa232de4597838a8a790a3274e1008b9af21bba6da459e` (approved values from `Proot.kt:72`) |
+
+`kind: "apk"` is also added to APK grant records and validated. Namespaces,
+settings, credentials and quotas are separate; cross-artefact token use is 404.
+Both use `SHELL_DOWNLOAD_INVALID` / `SHELL_RELEASE_UNAVAILABLE` and the same
+account, Range and method codes. Runtime returns only three strings, with an
+absolute AIR URL; APK keeps its five fields/relative path. Do not generalize a
+runtime parser into accepting size/TTL numbers (`RuntimeSource.kt:217`).
+
+Runtime's server TTL is one hour; the existing pushed-source memory TTL is ten
+minutes (`RuntimeSource.kt:166`). Gotcha reissues and re-offers on install retry.
+Freeze runtime `latest` to the current approved pin while its APK is supported;
+serving GitHub's moving latest would fail the compiled comparison
+(`ProotInstaller.kt:64`). Before a second supported pin, a separate version-
+negotiation contract is required. Existing grant retention alone does not solve
+old clients requesting a fresh grant. Never mutate a released version/digest.
+
 ## Task list (numbered)
 
 Each task is a future implementation task, one dependency-ordered outcome.
@@ -125,7 +218,8 @@ changing any backend route. Read `AIR/air-auth-manager/main.py`,
 `AIR/server/main.py`, and the Cloudflare dashboard's sanitized ingress rule
 for `api.samosa-ai.com` (hostname, path expression and service only).
 **Why:** prevents implementing a working private endpoint unreachable by Gotcha.
-**Acceptance:** identify the service reached by `/me` and both shell paths;
+**Acceptance:** identify the service reached by `/me` and all four canonical
+shell paths, plus whether any deployed consumer uses retired `/v1` APK paths;
 prove `/me` is hub session auth. If conflicting, leave OQ1 open and block rollout
 and routing-dependent implementation; do not invent an adapter.
 **Verify:** from AIR, `rg -n 'include_router|user_routes|proxy_routes' air-auth-manager/main.py server/main.py`;
@@ -141,7 +235,7 @@ only the matching routing fields. No token export or secrets inspection.
 **Change:** `AIR/air-auth-manager/settings.py` gets the exact settings above;
 new `AIR/air-auth-manager/shell_download.py` defines immutable `ReleasePin`
 (`version: str, release_id: int, asset_id: int, sha256: str, size_bytes: int`)
-and `DownloadGrant` (pin plus `user_id: str, issued_at: int`). New
+and `DownloadGrant` (pin plus `kind: Literal["apk"], user_id: str, issued_at: int`). New
 `AIR/air-auth-manager/schemas/shell.py` is NOT required: keep response models
 `ShellReleaseResponse` in the new route module to avoid assuming a schemas package.
 **Why:** one schema prevents silently switching assets on retries.
@@ -210,7 +304,8 @@ as a filename; cache signed URLs; rename across filesystems; prune active writer
 ### 6. Install safe logging for the new paths
 
 **Change:** `AIR/air-auth-manager/logging_config.py` and the hub's logging setup
-in `main.py` must redact the download path to `/v1/gotcha/shell/download/[redacted]`
+in `main.py` must redact the APK path to `/gotcha/shell/download/[redacted]`
+and runtime path to `/gotcha/shell/runtime/[redacted]` (except literal `latest`)
 before formatting access logs, traces or errors. Disable shell response-body
 capture. Configure the future ingress/CDN rule to omit raw path/body for these
 routes and bypass edge caching; record that rule in rollout evidence.
@@ -222,7 +317,7 @@ Log event, user id, version, status only; no HTTP client debug wire logging.
 **DO NOT:** log exception repr with upstream URLs; assume Authorization redaction
 covers paths; enable token responses before ingress log controls are verified.
 
-### 7. Register the two session-authenticated endpoints
+### 7. Register the two APK session-authenticated endpoints
 
 **Change:** new `AIR/air-auth-manager/routes/shell_routes.py` defines
 `async def issue_shell_release(request: Request, user: User = Depends(shell_session_user)) -> ShellReleaseResponse`
@@ -232,6 +327,8 @@ to 401 and delegates all verification to `get_current_user`. Add
 `async def fresh_shell_user(user_id: str) -> User` to load current DB state,
 check erased/banned/disabled, then test `User.tier` at the authorization point.
 Register shell router in `AIR/air-auth-manager/main.py` before generic proxy.
+Use canonical root routes and reserve retired `/v1/gotcha/shell/*` with 404
+for all methods; method guards must prevent fallthrough to the generic proxy.
 **Why:** reuses `/me` identity, avoids catch-all forwarding into billable LLM paths.
 **Acceptance:** exact spec statuses/headers; named GETs and explicit method guards
 precede proxy for both paths, including HEAD/OPTIONS/POST/PUT/PATCH/DELETE.
@@ -284,16 +381,125 @@ OQ3 blocks changes to runtime entitlement call sites, not downloader unit work.
 **Verify:** `rg -n 'ShellEntitlement|ACTION_INSTALL_PACKAGE|REQUEST_INSTALL_PACKAGES|FileProvider' app/src/main`;
 `./gradlew testDebugUnitTest detekt lintDebug` from Gotcha. Verify installation,
 cancellation and update on a real arm64 phone; record actual results.
-**DO NOT:** confuse rootfs install with APK install; change `ShellService`, AIDL v3,
+**DO NOT:** confuse rootfs install with APK install; change `ShellService` or the existing AIDL v6,
 companion permissions/exports/targetSdk; remove existing client runtime gate
 silently or expand the 72-hour policy as a new licensing system.
 
-### 10. Package deployment configuration and run integration checks
+### 10. Implement runtime grant and pinned-origin adapters
+
+**Change:** add `AIR/air-auth-manager/shell_runtime_download.py` with
+`async def mint_runtime_token(user_id: str, pin: ReleasePin) -> str`,
+`async def validate_runtime_token(token: str) -> DownloadGrant`,
+`async def enforce_runtime_limit(kind: str, user_id: str) -> None` and
+`async def supported_runtime_release() -> ReleasePin`. Implement the runtime
+settings/keys/table above; validate `kind == "runtime"`, never require caller
+user id on token-only validation. Add
+`def open_runtime_asset(asset_id: int) -> ContextManager[httpx.Response]` in
+`AIR/air-auth-manager/shell_origin.py`, fixed to `gotcha-proot-dist` and its
+separate credential. Extend `shell_cache.py` with
+`def acquire_verified_runtime_file(pin: ReleasePin) -> BinaryIO` using runtime
+paths/quota/max bytes and the same fill/lock/fd lifecycle. These form one runtime
+storage adapter; retain separate APK entry points to prevent cross-use.
+**Why:** a generic latest-release APK implementation would choose incompatible
+runtime bytes; a shared namespace could let a runtime capability retrieve an APK.
+**Acceptance:** exact-tag metadata + 4 MiB cap + configured digest; warm hit
+survives GitHub outage; disabled/blank runtime credential returns 503 even warm;
+APK/runtime credentials and token keys never interchange; TTL 3600, limit 13/41
+returns 429. OQ5 asset/tag evidence is required before enabling real origin.
+**Verify:** from AIR, `python -m pytest air-auth-manager/tests/test_shell_runtime_storage.py -q`.
+**DO NOT:** use GitHub moving latest; mutate a pin from server metadata; return
+GitHub URLs; accept arbitrary repository strings; claim the runtime subject id
+proves the holder's identity; use the APK's size limit for the runtime.
+
+### 11. Register the runtime issue/serve pair
+
+**Change:** in `AIR/air-auth-manager/routes/shell_routes.py`, add
+`async def issue_shell_runtime(request: Request, user: User = Depends(shell_session_user)) -> RuntimeResponse`
+at `GET /gotcha/shell/runtime/latest`, then
+`async def serve_shell_runtime(token: str, request: Request) -> StreamingResponse`
+at `GET /gotcha/shell/runtime/{token}`. `RuntimeResponse` has only string
+`version`, `url`, `sha256`. Use stored-subject `fresh_shell_user` for serve,
+not `get_current_user`; map missing/erased user to 401 and current banned/
+disabled/tier to the shared 403 codes. Adopt the shared all-method guards.
+**Why:** `latest` must not be consumed as a token; the companion cannot supply
+session headers (`RuntimeSource.kt:82`; `Download.kt:30`).
+**Acceptance:** session issue 200; anonymous issue 401; valid capability-only
+serve 200; downgrade after issue/during fill 403; unknown/expired/cross-kind
+404; non-GET 405; Range 416; disabled 503. Return a same-origin absolute URL
+constructed only from `SHELL_PUBLIC_ORIGIN`. Literal route precedes token route
+and neither enters the `/v1` proxy. OQ4 remains a rollout blocker, not a reason
+to weaken the implemented fail-closed issuance contract.
+**Verify:** `python -m pytest air-auth-manager/tests/test_shell_runtime_routes.py -q`.
+**DO NOT:** copy the APK's serve dependency; invent wrong-holder rejection;
+accept session JWT as runtime URL token; log URL or pin-refusal exceptions with
+network context; redirect canonical or retired routes; normalize away 401.
+
+### 12. Integrate Gotcha's existing interface-6 runtime delivery path
+
+**Change:** follow the existing handoff, not a new companion interface
+(`docs/gotcha-changes.md:10`, `:62`, `:85`). Copy all seven current AIDL files
+from `app/src/main/aidl/com/gotcha/shell/` to the matching Gotcha directory,
+update `Gotcha/app/shell-interface.lock` to interface 6 with verified hash/commit,
+and use the minimum-interface checks in
+`Gotcha/app/src/main/java/com/gotcha/tools/CompanionShellBackend.kt` and
+`Gotcha/app/src/main/java/com/gotcha/ui/LinuxShellScreen.kt`.
+Extend `Gotcha/app/src/main/java/com/gotcha/auth/ShellDownloadApi.kt` with
+`suspend fun runtime(@Header("Authorization") bearer: String): ShellRuntimeResponse`
+annotated `@GET("gotcha/shell/runtime/latest")`, three string fields. In
+`Gotcha/app/src/main/java/com/gotcha/tools/CompanionShellManager.kt`, expose
+`suspend fun installRuntime(onProgress: (String, Long, Long) -> Unit): String?`
+using existing callback threading conventions. Immediately before installing,
+request with the current session, validate AIR origin/path/shape, then call
+`offerRuntime(version, url, sha256)` and `installRuntime(callback)`; preserve
+that order on bind/reconnect and every retry. Mirror runtimeInstalling and
+progress phases in LinuxShellScreen. Copy no session to Binder. Record the
+Gotcha adoption in its CHANGELOG; no companion interface bump.
+**Why:** relaxing only version checks does not obtain a runtime; the gap is
+recorded in `docs/gotcha-changes.md:58`. The companion's ten-minute source cache
+is not a server token renewal mechanism (`RuntimeSource.kt:166`).
+**Acceptance:** paired integration accepts interface >=6; no runtime call while
+runtimeInstalling; metadata refusal is actionable and does not loop. Failed or
+expired source triggers a fresh authenticated offer before retry, not a reliance
+on anonymous fallback. A wrong backend digest/version still fails on companion.
+OQ3 blocks alteration of existing runtime entitlement policy. OQ4 blocks claiming
+that automatic first-use fallback is functional without a pushed source.
+**Verify:** from Gotcha, `./gradlew testDebugUnitTest --tests '*ShellInterfacePinTest*' --tests '*ShellRuntimeDownloadTest*'`;
+from Gotcha-Shell, `./gradlew testDebugUnitTest --tests '*RuntimeSourceTest*' --tests '*PushedRuntimeSourceTest*' --tests '*ProotInstallerTest*'`.
+**DO NOT:** hand-edit the copied AIDL contract, add new Binder fields, weaken
+caller checks, trust a backend hash over the pin, store session credentials in
+companion, or confuse APK install/rootfs install/runtime install.
+
+### 13. Record the source-publication release gate
+
+**Change:** add release evidence to this plan's Rollout section only after OQ5
+is answered. The owner must demonstrate anonymous access to
+`samosa-ai-com/gotcha-proot-dist`, the exact source revision/build inputs for the
+pinned archive, `licenses/` and `SOURCE.txt`. No publication is authorized by
+this task. Record expected archive name/tag/digest and source pointer in the
+operator handoff. Do not rely on the APK CI visibility check: it concerns
+Gotcha-Shell, not runtime source (`.github/workflows/release.yml:51`).
+**Why:** the hard policy forbids a downloading build leaving the organisation
+while the distribution/source repository is private (`docs/licensing.md:61`).
+**Acceptance:** no external tester APK, private download grant to an external
+recipient, or release announcement before source is publicly reachable. A
+successful build does not prove the source-offer gate. APK still excludes all
+four runtime libraries, bundle includes all four and its notices/source pointer.
+**Verify:** future operator: `curl --fail --silent --show-error https://api.github.com/repos/samosa-ai-com/gotcha-proot-dist`
+and the exact release/source reads in OQ5, without Authorization. In approved
+local build environment: `./gradlew :app:assembleRelease :app:checkReleaseApkLicences`;
+inspect archive entries read-only. Do not run builds that read private signing
+files under this documentation task's constraints.
+**DO NOT:** publish, change repo visibility, add bundled fallbacks, describe
+private corresponding source as compliant, or mistake previous phone tests for
+verification of the current distribution/source state.
+
+### 14. Package deployment configuration and run integration checks
 
 **Change:** extend `AIR/compose.vps.yml` only if required to expose new non-secret
-settings; the parent data mount already covers the cache. Document env names
+settings; the parent data mount already covers both caches
+(`AIR/compose.vps.yml:113`). Document env names
 in AIR's operator docs; inject the GitHub token through existing env-file
-provisioning outside this implementation. Prepare staged ingress/log policy and
+provisioning outside this implementation; never broaden one token to both repos. Prepare staged ingress/log policy and
 cache ownership UID 10000. No production restart is part of this task.
 **Why:** disabled-by-default service needs explicit, reviewable enablement.
 **Acceptance:** isolated staging passes the entire Tests matrix; deployed ingress
@@ -309,6 +515,8 @@ new ports, deploy, push, or claim a phone test ran when it did not.
 
 ## Code skeletons
 
+These retained skeletons implement the APK only; runtime-specific adapters
+follow below. Do not copy the APK session dependency onto runtime serve.
 These are interface-level starting points. Implement the explicit helper
 contracts and tests above; do not paste undefined helpers and call it complete.
 Imports/types use the future modules named in the tasks.
@@ -334,7 +542,7 @@ def token_key(token: str) -> str:
     return "shell:download:v1:" + hashlib.sha256(token.encode("ascii")).hexdigest()
 
 async def mint_download_token(user_id: str, pin: ReleasePin) -> str:
-    payload = json.dumps({**asdict(pin), "user_id": user_id,
+    payload = json.dumps({**asdict(pin), "kind": "apk", "user_id": user_id,
                           "issued_at": int(time.time())})
     try:
         for _ in range(3):
@@ -483,7 +691,7 @@ async def shell_session_user(request: Request) -> User:
     return await get_current_user(request, HTTPAuthorizationCredentials(
         scheme="Bearer", credentials=value.strip()))
 
-@router.get("/v1/gotcha/shell/release", response_model=ShellReleaseResponse)
+@router.get("/gotcha/shell/release", response_model=ShellReleaseResponse)
 async def issue_shell_release(request: Request, user: User = Depends(shell_session_user)):
     require_enabled()  # bool AND nonblank env token, even if cache warm
     user = await fresh_shell_user(str(user.id))
@@ -494,9 +702,9 @@ async def issue_shell_release(request: Request, user: User = Depends(shell_sessi
     # Set private/no-store and no-referrer on the response via route wrapper.
     return ShellReleaseResponse(version=pin.version, sha256=pin.sha256,
         size_bytes=pin.size_bytes,
-        download_path=f"/v1/gotcha/shell/download/{token}", expires_in_seconds=3600)
+        download_path=f"/gotcha/shell/download/{token}", expires_in_seconds=3600)
 
-@router.get("/v1/gotcha/shell/download/{token}")
+@router.get("/gotcha/shell/download/{token}")
 async def serve_shell_apk(token: str, request: Request,
                           user: User = Depends(shell_session_user)):
     require_enabled()
@@ -568,7 +776,7 @@ suspend fun download(session: String, destination: File): File = withContext(Dis
     require(release.sha256.matches(Regex("[0-9a-f]{64}")))
     require(release.version.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")))
     require(release.sizeBytes in 1..268435456L && release.expiresInSeconds == 3600)
-    require(release.downloadPath.matches(Regex("/v1/gotcha/shell/download/[A-Za-z0-9_-]{43}")))
+    require(release.downloadPath.matches(Regex("/gotcha/shell/download/[A-Za-z0-9_-]{43}")))
     val base = SamosaAuthApi.AUTH_BASE_URL.toHttpUrl()
     val url = requireNotNull(base.resolve(release.downloadPath))
     require(url.isHttps && url.host == base.host && url.port == base.port)
@@ -622,9 +830,121 @@ Use a cancellable network call adapter and finite read timeout so cancellation
 cannot hang indefinitely in `input.read`. Translate exceptions to constant UI
 errors; do not log network exceptions containing token URLs.
 
+### Runtime adapters: do not reuse APK authentication
+
+Add the following beside the retained APK skeletons. Helpers belong to
+`AIR/air-auth-manager/shell_runtime_download.py` and `routes/shell_routes.py`
+as specified in Tasks 10–11. The runtime record parser validates its own kind,
+size cap, digest, exact fields and id types; no request controls its subject.
+
+```python
+RUNTIME_TOKEN_PREFIX = "shell:runtime:download:v1:"
+
+def runtime_token_key(token: str) -> str:
+    return RUNTIME_TOKEN_PREFIX + hashlib.sha256(token.encode("ascii")).hexdigest()
+
+async def mint_runtime_token(user_id: str, pin: ReleasePin) -> str:
+    record = {**asdict(pin), "kind": "runtime", "user_id": user_id,
+              "issued_at": int(time.time())}
+    try:
+        for _ in range(3):
+            token = secrets.token_urlsafe(32)
+            if await redis_client.set(runtime_token_key(token), json.dumps(record),
+                                      nx=True, ex=3600):
+                return token
+    except Exception:
+        raise shell_error(503, "SHELL_RELEASE_UNAVAILABLE") from None
+    raise shell_error(503, "SHELL_RELEASE_UNAVAILABLE")
+
+async def validate_runtime_token(token: str) -> DownloadGrant:
+    if not TOKEN_RE.fullmatch(token):
+        raise shell_error(404, "SHELL_DOWNLOAD_INVALID")
+    try:
+        raw = await redis_client.get(runtime_token_key(token))
+    except Exception:
+        raise shell_error(503, "SHELL_RELEASE_UNAVAILABLE") from None
+    if raw is None:
+        raise shell_error(404, "SHELL_DOWNLOAD_INVALID")
+    try:
+        grant = DownloadGrant.from_runtime_json(raw)  # validates kind + 4 MiB cap
+    except (ValueError, TypeError, KeyError):
+        raise shell_error(503, "SHELL_RELEASE_UNAVAILABLE") from None
+    return grant  # no caller-user comparison: runtime URL is the capability
+
+# Define THIS literal route before the dynamic token route.
+@router.get("/gotcha/shell/runtime/latest", response_model=RuntimeResponse)
+async def issue_shell_runtime(request: Request, user: User = Depends(shell_session_user)):
+    require_runtime_enabled()  # independent enable + credential
+    current = await fresh_shell_user(str(user.id))
+    require_allowed_tier(current.tier)
+    await enforce_runtime_limit("issue", str(user.id))
+    pin = await supported_runtime_release()  # configured tag and compiled-pin copy
+    token = await mint_runtime_token(str(user.id), pin)
+    return RuntimeResponse(version=pin.version, sha256=pin.sha256,
+        url=settings.SHELL_PUBLIC_ORIGIN + "/gotcha/shell/runtime/" + token)
+
+@router.get("/gotcha/shell/runtime/{token}")
+async def serve_shell_runtime(token: str, request: Request):
+    require_runtime_enabled()
+    grant = await validate_runtime_token(token)
+    current = await fresh_shell_user(grant.user_id)
+    require_allowed_tier(current.tier)
+    await enforce_runtime_limit("serve", grant.user_id)
+    if "range" in request.headers or "if-range" in request.headers:
+        raise shell_error(416, "SHELL_RANGE_UNSUPPORTED")
+    file = await run_in_threadpool(acquire_verified_runtime_file, grant.pin)
+    try:
+        await validate_runtime_token(token)
+        current = await fresh_shell_user(grant.user_id)
+        require_allowed_tier(current.tier)
+    except BaseException:
+        file.close()
+        raise
+    # Same bounded fd ownership/cancellation guarantee as APK, gzip headers.
+    return owned_file_response(file, size=grant.size_bytes,
+        media_type="application/gzip",
+        filename=f"gotcha-proot-{grant.version}-arm64-v8a.tar.gz")
+```
+
+`owned_file_response(file: BinaryIO, *, size: int, media_type: str,
+filename: str) -> StreamingResponse` is a proposed shared response wrapper in
+`routes/shell_routes.py`: reuse the APK 64 KiB streaming body and exact headers,
+close the file in ASGI `finally` even before generator start. Filename includes
+only a validated runtime version, never raw request text. Apply no-store and
+no-referrer through the router's response/error middleware as for APK.
+Use runtime `open_runtime_asset` with the fixed runtime repo and credential
+rather than passing a user-selected repository to the APK `open_asset` skeleton.
+
+Gotcha's runtime DTO and handoff (new code in the future Gotcha task only):
+
+```kotlin
+@Serializable
+data class ShellRuntimeResponse(val version: String, val url: String, val sha256: String)
+
+// Add to ShellDownloadApi; same no-log HTTP client as APK metadata.
+@GET("gotcha/shell/runtime/latest")
+suspend fun runtime(@Header("Authorization") bearer: String): ShellRuntimeResponse
+
+// After bind, before installRuntime; never pass bearer through Binder.
+val source = api.runtime("Bearer $session")
+val origin = SamosaAuthApi.AUTH_BASE_URL.toHttpUrl()
+val runtimeUrl = source.url.toHttpUrl()
+require(runtimeUrl.isHttps && runtimeUrl.host == origin.host && runtimeUrl.port == origin.port)
+require(runtimeUrl.username.isEmpty() && runtimeUrl.password.isEmpty())
+require(runtimeUrl.query == null && runtimeUrl.fragment == null)
+require(runtimeUrl.encodedPath.matches(Regex("/gotcha/shell/runtime/[A-Za-z0-9_-]{43}")))
+require(source.sha256.matches(Regex("[0-9a-f]{64}")))
+companion.offerRuntime(source.version, source.url, source.sha256)
+companion.installRuntime(callback) // execute off UI thread; mirror progress
+```
+
+The companion retains final pin/version authority (`ProotInstaller.kt:61`).
+These handoff snippets are not a licence check and do not mutate installed
+runtime state until the user asks to install/use the shell.
+
 ## Tests
 
-Create the files named in Tasks 2–8. Test names below are required behaviors;
+Create the files named in Tasks 2–12. Test names below are required behaviors;
 parameterize variants without reducing coverage. All upstreams and clocks are
 controlled; use an isolated Redis instance/fake compatible with Lua semantics.
 
@@ -659,30 +979,60 @@ controlled; use an isolated Redis instance/fake compatible with Lua semantics.
 | `ShellApkDownloaderTest` / `foreignOrigin`, `redirect`, `partialTransfer`, `cancel`, `diskFull` | rejected/cleaned; no URL logging; no installer |
 | `ShellApkDownloaderTest` / `retryExpired`, `authRefreshBounded`, `tierDenied`, `rateLimited` | one bounded reissue/refresh where applicable; 403/429 no automatic loop |
 
+Additional required cases for the revised family:
+
+| File / test | Expected result |
+|---|---|
+| `test_shell_routes.py::test_retired_v1_paths` | retired `/v1/gotcha/shell/*` -> 404, zero proxy calls, no redirect |
+| `test_shell_runtime_routes.py::test_literal_latest_precedes_token` | session issue 200 with exactly three strings; token handler not called |
+| `test_shell_runtime_routes.py::test_anonymous_metadata_fails_closed` | companion-style issue with no bearer -> 401 |
+| `test_shell_runtime_routes.py::test_capability_without_session` | valid runtime token -> 200 with no Authorization; APK serve without session -> 401 |
+| `test_shell_runtime_routes.py::test_subject_rechecked` | stored subject downgraded/banned/disabled -> 403; erased -> 401; repeated after slow fill |
+| `test_shell_runtime_routes.py::test_possession_is_not_holder_identity` | replayed runtime token -> 200 while subject allowed; do not assert wrong-user detection; no APK access |
+| `test_shell_runtime_storage.py::test_separate_namespace_and_credentials` | cross-artefact token -> 404; each origin sees only its own read-only credential |
+| `test_shell_runtime_storage.py::test_disabled_warm_cache` | disabled/blank runtime credential -> 503; APK configuration independent |
+| `test_shell_runtime_storage.py::test_pin_and_limits` | 4 MiB cap, metadata exact tag/digest; bad configured pin/upstream bytes -> 503; GitHub latest change leaves configured pin unchanged |
+| `test_shell_runtime_storage.py::test_ttl_cache_and_retries` | TTL 3600 non-sliding; expired 404; issue 13/serve 41 -> 429; verified warm hit + origin outage 200; miss 503 |
+| `test_shell_runtime_routes.py::test_methods_ranges_and_logs` | HEAD/POST 405, Range/If-Range 416; no token paths/bodies in captured logs |
+| `ShellRuntimeDownloadTest` | authenticated issue -> offer -> install, no session in Binder, retry re-offers after expired/failed source, interface 6 compatibility |
+| Existing `ProotInstallerTest` / `PushedRuntimeSourceTest` | compiled-pin refusal and pushed-source expiry/clear still pass; do not remove existing negative cases (`app/src/test/java/com/gotcha/shell/ProotInstallerTest.kt:1`, `PushedRuntimeSourceTest.kt:1`) |
+
 Phone tests: install, update, denied install permission, user cancellation,
 interrupted network, storage exhaustion, SHA/signature rejection and companion
 binding. PRoot can only be exercised on a real arm64 phone; no phone checks were
-run for this documentation change. Backend and Android tests above do not exist
-yet and were not run as part of planning.
+run for this documentation change. New AIR/Gotcha tests above are future work; existing companion tests are
+identified separately. None were run as part of this documentation revision.
+The prior phone evidence in `docs/security-audit.md:286` used a temporary
+endpoint and does not verify production ingress, publication or this contract.
 
 ## Rollout
 
-1. Resolve OQ1/OQ2 and log-redaction evidence before enabling issuance. Verify
+1. Resolve OQ1, remaining OQ2, OQ4 and log-redaction evidence before enabling issuance. Verify
    the new routes are served by the same hub as `/me`, not forwarded by catch-all.
-2. Implement/test on isolated fixtures with `SHELL_DOWNLOAD_ENABLED=false`.
+2. Implement/test on isolated fixtures with `SHELL_DOWNLOAD_ENABLED=false`
+   and `SHELL_RUNTIME_DOWNLOAD_ENABLED=false`.
    No live service changes are authorized by this planning task.
-3. Future operator provisions repo-scoped read-only token via the existing
+3. Future operator provisions separate repo-scoped read-only tokens via the existing
    env mechanism; no values in docs, source, tickets or command output.
 4. Future operator verifies writable cache directory, quota, existing mount,
    internal auth Redis and nonpublic DBs. No new public port is needed.
-5. Stage with fake accounts/releases, then a signed private release; perform
+5. **Before any external distribution, testers included**, resolve OQ5: verify
+   `samosa-ai-com/gotcha-proot-dist` is public and the exact archive's corresponding
+   source, build inputs, `SOURCE.txt` and notices are reachable anonymously.
+   Until then no downloading build leaves the organisation (`docs/licensing.md:61`).
+   Gradle/CI exclusion checks (`app/build.gradle.kts:160`,
+   `.github/workflows/release.yml:193`) do not prove source publication.
+   Stage with fake accounts/releases, then an internal signed private release; perform
    cold/warm download, retry, downgrade and disable tests. User-facing links
    and network traffic must remain on the configured AIR origin.
 6. Resolve OQ3 before advertising download-only runtime behavior. Enable via
    normal approved deployment process, monitor status-only counters, disk usage,
    cache hit rate and upstream failures. Do not collect token-path labels.
-7. Only then ship the Gotcha install action. Keep existing manual installation
-   available until rollout verification completes; no silent downgrade fallback.
+7. Only after the source gate and paired Gotcha interface-6 integration tests
+   ship the install action. Do not offer manual external distribution as a way
+   around the source gate. Freeze runtime pin selection while old builds are
+   supported; a changed pin requires a new APK and a version-negotiation plan
+   before supporting multiple pins (`Proot.kt:68`, `ProotInstaller.kt:64`).
 
 ## Rollback
 
@@ -690,7 +1040,7 @@ Set `SHELL_DOWNLOAD_ENABLED=false` or unset/blank `GOTCHA_SHELL_GITHUB_TOKEN`
 in the future deployment's approved configuration workflow. Settings are read
 at process startup: changing an environment file alone does not change a running
 process. A normal approved configuration rollout is required; this task neither
-performs nor authorizes that restart. Both endpoints must 503 after authentication
+performs nor authorizes that restart. Both APK endpoints must 503 after authentication
 even for existing tokens and cached APKs; a stream already begun may complete.
 
 Verify in isolated integration tests with
@@ -701,15 +1051,26 @@ Revert backend release if needed using normal operator process. Do not delete
 Redis globally or remove installed companions/rootfs. Never add a runtime kill
 switch. Tokens naturally expire within an hour; cached binaries can remain.
 
+Runtime rollback: set `SHELL_RUNTIME_DOWNLOAD_ENABLED=false` or unset
+`GOTCHA_RUNTIME_GITHUB_TOKEN`, independently of APK settings. Anonymous issue
+still 401; authenticated issue and token serve return 503 including warm cache.
+Apply through an approved later configuration rollout only. Test with
+`python -m pytest air-auth-manager/tests/test_shell_runtime_storage.py -k disabled -q`.
+Keep source publicly accessible after disabling delivery; do not withdraw the
+source offer with the API (`docs/licensing.md:61`). Never reset runtime pins or
+remove installed runtimes as a distribution rollback.
+
 ## Assumptions
 
 | Assumption | Required verification |
 |---|---|
 | Hub is the public session entry point as repository docs describe. | Task 1 / OQ1; live ingress is unverified, rollout blocked. |
-| Gotcha release origin is `https://api.samosa-ai.com`. | OQ2: inspect non-secret build config provenance or release binary constant; source default is placeholder. |
+| Companion default is `https://api.samosa-ai.com`; actual overrides and Gotcha origin agree. | Default is proved by `app/build.gradle.kts:35`, debug/release fields `:106`, `:118`; remaining OQ2 reads below. Do not confuse companion BACKEND_BASE_URL with Gotcha SAMOSA_API_URL. |
 | AIR-owned means the AIR stack, including auth-manager, not specifically `server/` gateway. | Evidence table and chosen endpoint ownership; if stakeholder requires gateway process ownership, resolve OQ1 rather than silently changing auth. |
 | Single VPS local filesystem, multiple processes at most; flock/atomic rename available. | `python -m pytest air-auth-manager/tests/test_shell_cache.py -q` exercises cross-process locking in staging; multi-host/shared NFS is out of scope. |
-| CI artifacts are immutable for a release; recipients get proper source/licence notices. | Inspect `.github/workflows/release.yml` and `third_party/README.md`; future verify release asset names/digests/signature without publishing. Mutation causes integrity failure, never automatic substitution. |
+| Published assets will be kept immutable operationally; this is not proven by CI. | `.github/workflows/release.yml:248` creates rather than overwrites a release, but does not prove future edits impossible. Record approved digest/asset id; fail on mutation. Runtime pin changes require a new APK (`Proot.kt:68`). |
+| Runtime source/notices will be publicly reachable before distribution. | NOT satisfied by private source. OQ5 verifies exact archive/source mapping, SOURCE.txt and licences; APK now carries only its own bundled-code notices (`docs/licensing.md:18`, `:55`, `:61`). |
+| Runtime API supports one approved pin until a new negotiation design exists. | Compare `SHELL_RUNTIME_VERSION`/digest with `Proot.kt:72`; test GitHub latest changes do not move it. No claim that a single parameterless latest can serve multiple APK pins. |
 | 256 MiB APK and 2 GiB cache suffice; 6 issue/20 serve requests per hour suffice. | Staging actual signed APK size and load test; raise explicit settings if measured requirement exceeds them. |
 | Existing installer pattern can be reused; session refresh may not yet exist. | Task 9 cites AppUpdateManager and existing FileProvider; inspect refresh callers before editing. No refresh implementation is assumed present in the read SamosaAuthApi. |
 | Live tier in hub DB reflects completed billing downgrade. | Integration fixture changes `User.tier` between issue/serve; operational billing reconciliation remains authoritative. |
@@ -722,31 +1083,63 @@ switch. Tokens naturally expire within an hour; cached binaries can remain.
   air-proxy, whereas `AIR/VPS_MIGRATION_PLAN.md:222` says auth-manager. No
   reverse session bridge is evidenced. Exact next read: Cloudflare Zero Trust
   → Networks → Tunnels → the deployed tunnel → Public Hostnames, matching
-  `api.samosa-ai.com` and `/me`, `/v1/gotcha/shell/release`,
-  `/v1/gotcha/shell/download/*`; record hostname/path/service only. Run the
+  `api.samosa-ai.com` and `/me`, `/gotcha/shell/release`,
+  `/gotcha/shell/download/*`, `/gotcha/shell/runtime/latest`,
+  `/gotcha/shell/runtime/*`, and retired `/v1/gotcha/shell/*`; record
+  hostname/path/service only and whether any client already uses retired paths. Run the
   credential-free curl in Task 1 and an operator-controlled session smoke that
   reports only status and `user.tier.id`, never the session or full profile.
   If the only origin really is :11732, ask the owner for the missing ingress/
   proxy configuration or approval of an explicit routing correction before
   implementing that correction. Do not fabricate forwarding that source lacks.
-- **OQ2 — Which origin is compiled into the distributed Gotcha build?** Exact
-  source read: `rg -n 'SAMOSA_API_URL' app/build.gradle.kts .github/workflows`
-  from Gotcha (do not read `local.properties` or private env files). If CI uses
-  a private setting, ask its owner to supply only the public origin. Validate
-  a release build's resulting public constant without extracting other secrets.
+- **OQ2 — Partly answered: companion default/build wiring is known.**
+  `app/build.gradle.kts:35` reads `-PbackendBaseUrl`, default
+  `https://api.samosa-ai.com`; `:106` and `:118` emit debug/release
+  `BuildConfig.BACKEND_BASE_URL`; `ShellService.kt:49` actually passes it to the
+  runtime source. What remains unknown: distributed APK overrides and Gotcha's
+  separate `SAMOSA_API_URL`. Exact reads: `rg -n 'backendBaseUrl|BACKEND_BASE_URL' app/build.gradle.kts app/src/main/java/com/gotcha/shell/ShellService.kt .github/workflows/release.yml`
+  here, and `rg -n 'SAMOSA_API_URL' app/build.gradle.kts .github/workflows` in
+  Gotcha. Inspect only the public-origin value in approved build provenance or
+  generated BuildConfig; never private properties/env/signing files. Release
+  notes are insufficient: `.github/workflows/release.yml:105` prints the
+  RuntimeSource default, which can differ from a property override.
 - **OQ3 — How should the existing client runtime gate be migrated?** Download-only
-  gating is accepted, but `ShellEntitlement.kt` still blocks runtime after a
-  downgrade/offline window and `docs/plan.md` describes that behavior. Exact
+  gating is accepted, but `Gotcha/app/src/main/java/com/gotcha/tools/ShellEntitlement.kt:59`
+  describes the runtime offline window and `docs/plan.md:173` retains that policy. Exact
   inventory: `rg -n 'ShellEntitlement|allowedUntil|OFFLINE_WINDOW_MILLIS' app/src/main app/src/test`
   from Gotcha. Ask whether a separate coordinated Gotcha change removes those
   runtime checks or this delivery covers downloads only with a documented legacy
   gate until migration. Do not claim download-only behavior is already true,
   add companion enforcement, or treat this question as reopening the decision.
 
+- **OQ4 — Will the owner accept pushed-only authenticated delivery with a 401
+  anonymous metadata fallback?** Exact source reads:
+  `nl -ba app/src/main/java/com/gotcha/shell/ShellService.kt` (48–49),
+  `nl -ba app/src/main/java/com/gotcha/shell/runtime/RuntimeSource.kt` (80–83,
+  173–190), and `docs/gotcha-changes.md:62`. Code proves the companion asks
+  anonymously; tier-gated issuance cannot authenticate that request. This
+  contract chooses 401 and requires Gotcha to issue/re-offer via its session.
+  The owner must confirm this product behavior, or separately authorize public
+  runtime discovery after the source gate. Until resolved, do not enable runtime
+  rollout or promise an anonymous first-use path. No session in companion, no
+  new licence gate and no anonymous token minting as an inferred workaround.
+- **OQ5 — Is the exact runtime release/source publicly available?** The local
+  policy still records private source (`docs/licensing.md:22`, `:61`); this
+  revision has not checked remote visibility/assets. Exact future anonymous
+  reads: `curl --fail --silent --show-error https://api.github.com/repos/samosa-ai-com/gotcha-proot-dist`
+  (must report `private: false`) and
+  `curl --fail --silent --show-error https://api.github.com/repos/samosa-ai-com/gotcha-proot-dist/releases/tags/5.1.107.91-1`.
+  Verify the proposed archive name, size/digest, tag commit, build script and
+  source/submodule pins against `Proot.kt:72`. Read archive `SOURCE.txt` and
+  `licenses/` in an approved workspace, then follow its public source pointer
+  without credentials. A 404 means unavailable/private/unknown, never compliance.
+  Ask the release owner to supply the source-to-binary mapping if not evidenced.
+  No build may leave the organisation until this gate passes, including testers.
+
 ## Out of scope
 
 Production code in this change; live deployment/restart; secret access;
 commits in sibling repositories; new runtime licensing; Binder/AIDL/version
 changes; shared UID, new companion permissions/exports; targetSdk changes;
-GitHub/CDN public mirrors; Range/resume, multi-VPS caches and release
+Public APK mirrors; Range/resume, multi-VPS caches and release
 administration; changes to signature/caller checks; changing licences.
