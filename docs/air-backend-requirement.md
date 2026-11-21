@@ -3,7 +3,8 @@
 For whoever owns `AIR-Gotcha`, `air-auth-manager`. Revised after `84d7b69`.
 This is the proposed backend contract; the companion implementation is present
 (`app/src/main/java/com/gotcha/shell/runtime/RuntimeSource.kt:171`), but the live
-backend/ingress has not been verified (OQ1). No production code changes here.
+backend/ingress was unverified here; the owner has since confirmed auth-manager
+serves `api.samosa-ai.com` (OQ1 resolved). No production code changes here.
 
 Keep this document separate from the APK contract. The
 [shared conventions](backend-download-spec.md#shared-conventions-for-the-two-artefacts)
@@ -49,9 +50,11 @@ checks run before download, and the digest is checked again on the archive
 metadata endpoint directly without Authorization when no pushed source is usable
 (`ShellService.kt:48`; `RuntimeSource.kt:82`, `:173`, `:188`). This conflicts
 with session-gated issuance. The deterministic fail-closed answer is **401**;
-no public token minting and no session copied into the companion. OQ4 asks the
-owner to accept that pushed delivery is required, or commission a separate public
-runtime-discovery design. Do not claim the fallback works under this spec.
+no public token minting and no session copied into the companion. **OQ4 is
+resolved (owner, 2026-11-21):** pushed delivery is required and the anonymous
+fallback is expected to fail closed. Gotcha must offer the bundle over Binder
+before the companion installs, and re-offer when the pushed answer expires
+(10-minute TTL) or a download fails.
 `docs/licensing.md:85` says the companion never calls the backend; that prose is
 stale relative to the cited call site. Its public-source release gate and pin
 rule remain binding. Becoming public does not automatically change the configured
@@ -241,9 +244,11 @@ for the runtime repository or broaden either credential to both repositories.
 
 ## Open questions and scope
 
-OQ1 ingress, OQ2 actual build origins (companion default now known), OQ3 existing
-Gotcha runtime gate, OQ4 unauthenticated metadata fallback policy, OQ5 public
+OQ1 RESOLVED (auth-manager serves `api.samosa-ai.com`; record the tunnel rule),
+OQ2 actual build origins (companion default now known), OQ3 RESOLVED
+(download-only gating; the Gotcha runtime gate is removed), OQ4 RESOLVED
+(pushed delivery required; anonymous fallback 401), OQ5 public
 source/release-asset verification. Exact reads are in the plan's Open questions.
-Do not enable external distribution until OQ5 is cleared or runtime rollout
-until OQ4 has an accepted delivery path. This spec changes neither the companion
-pin nor the repository's licensing policy (`docs/licensing.md:61`, `:89`).
+Do not enable external distribution until OQ5 is cleared. This spec changes
+neither the companion pin nor the repository's licensing policy
+(`docs/licensing.md:61`, `:89`).

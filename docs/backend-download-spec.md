@@ -26,7 +26,7 @@ the runtime answer or copy its capability-only authorization onto the APK.
 compiled `LATEST_PATH` (`RuntimeSource.kt:80`) without changing production
 code. Do not implement redirects or aliases from the old `/v1/gotcha/shell/*`.
 Explicitly reserve that retired subtree with 404 (all methods) before the hub
-proxy; otherwise it could still be forwarded upstream. OQ1 must establish
+proxy; otherwise it could still be forwarded upstream. OQ1 established
 that no deployed consumer depends on those previously planned APK paths.
 
 **Route order:** declare `/runtime/latest` before `/runtime/{token}` in the
@@ -58,8 +58,8 @@ binds an authorizing subject and version, not the identity of whoever possesses
 the URL. Re-read that stored user's account/tier on every request. A stolen
 runtime token can be replayed until expiry; never claim wrong-user detection
 without a session. No JWT or GitHub token is passed over Binder. The uncredentialed
-metadata fallback receives 401; whether to keep that product behavior is
-**OPEN QUESTION OQ4**, not a reason to make issuance anonymous.
+metadata fallback receives 401; that is decided (OQ4), not a reason to make
+issuance anonymous.
 
 ## What is needed
 
@@ -90,7 +90,7 @@ Both APK endpoints require `Authorization: Bearer <Samosa session JWT>`, using
 The download token is an additional capability, not a replacement session.
 Use the auth-manager user id, not the gateway user id.
 
-**Public routing is a rollout prerequisite (OPEN QUESTION OQ1).** Gotcha's
+**Public routing is confirmed (OQ1): auth-manager serves `api.samosa-ai.com`.** Gotcha's
 `Gotcha/app/src/main/java/com/gotcha/auth/SamosaAuthApi.kt:129` calls `/me`, not `/v1/me`. Auth-manager implements it
 at `routes/user_routes.py:127`; its main registers it at `main.py:519`.
 Gateway `server/api/router.py:12`, `server/api/v1/router.py:11` and
@@ -262,18 +262,19 @@ This applies to access logs, CDN logs, traces and Android debug HTTP logs too.
 
 ## Not yet known
 
-OQ1: verify live ingress for `/me`, all four canonical paths, and absence of
-consumers of the retired APK paths; source proves handler ownership, not live
-Cloudflare configuration (`AIR/air-auth-manager/main.py:518`).
+OQ1 — RESOLVED: owner confirms auth-manager serves `api.samosa-ai.com`. Still
+record the tunnel's Public Hostname and path expression, and confirm no consumer
+of the retired APK paths remains (`AIR/air-auth-manager/main.py:518`).
 OQ2: partly answered for the companion: `backendBaseUrl` defaults to
 `https://api.samosa-ai.com` and feeds debug/release `BACKEND_BASE_URL`
 (`app/build.gradle.kts:35`, `:106`, `:118`); actual build overrides and Gotcha's
 separate `SAMOSA_API_URL` still need verification.
-OQ3: migration of the existing client runtime tier gate
-(`docs/plan.md:173`, `Gotcha/app/src/main/java/com/gotcha/tools/ShellEntitlement.kt:59`).
-OQ4: owner acceptance of 401 for the companion's unauthenticated metadata
-fallback versus a separately approved public runtime discovery design
-(`RuntimeSource.kt:82`, `ShellService.kt:48`). No anonymous issuance by default.
+OQ3 — RESOLVED: download-only gating. The runtime gate
+(`docs/plan.md:173`, `Gotcha/app/src/main/java/com/gotcha/tools/ShellEntitlement.kt:59`)
+is removed in Gotcha; the tier is checked at issue and on every serve.
+OQ4 — RESOLVED: the companion's unauthenticated metadata fallback gets 401.
+Gotcha is the only issuer and pushes the bundle over Binder
+(`RuntimeSource.kt:82`, `ShellService.kt:48`). No anonymous issuance.
 OQ5: public source availability and exact runtime release contents before
 external distribution (`docs/licensing.md:61`).
 Exact reads and stop conditions are in [the plan](shell-download-plan.md).

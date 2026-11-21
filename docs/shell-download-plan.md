@@ -10,6 +10,20 @@ Do not run deployment commands or access private secrets to implement this plan.
 
 ## Revisions since 83c087e
 
+**Owner decisions, 2026-11-21** — three questions this plan carried are now
+settled and are no longer blockers:
+
+- **OQ1 resolved:** `api.samosa-ai.com` is served by auth-manager. The session
+  and tier are on the process that terminates public traffic; no bridge, no JWT
+  handling in the gateway.
+- **OQ3 resolved:** download-only gating. The licensing PR was scoped to
+  separating GPL binaries and did not consider delivery, so the runtime gate
+  (`ShellEntitlement.kt:59`) is legacy and is removed. The tier is checked at
+  issue and on every serve; the installed shell does not re-check.
+- **OQ4 resolved:** the runtime endpoint stays tier-gated and answers 401 to an
+  anonymous caller. Gotcha is the only issuer; the companion's direct fallback
+  fails closed until the runtime repository is public.
+
 This is an in-place revision of the original plan, retaining the APK task flow,
 cache design and skeletons. Requirements below are proposed implementation work;
 source facts carry citations. `ShellService.kt` abbreviates
@@ -71,8 +85,11 @@ as described in `docs/gotcha-changes.md:10`. This revision does not roll it back
 9. Use one root `/gotcha/shell` family. Retire the planned `/v1/gotcha/shell/*`
    APK paths with explicit 404 guards; never redirect a capability. Keep separate
    APK/runtime serializers and namespaces. Details in the shared conventions.
-10. Existing runtime gating conflicts with the new decision; OQ3 is a migration
-   question, not permission to redesign the accepted distribution architecture.
+10. Runtime gating is removed in favour of download-only gating (OQ3, decided
+   2026-11-21). The tier is checked at issue and on every serve request; the
+   installed shell does not re-check it. Gotcha's `ShellEntitlement` keeps the
+   tier read for the issue path and loses its runtime enforcement and offline
+   window. This makes the accepted trade in item 6 the whole of the gate.
 
 ## Current state (with file:line citations)
 
@@ -104,8 +121,9 @@ as described in `docs/gotcha-changes.md:10`. This revision does not roll it back
 to reach auth-manager directly through cloudflared. No session path from
 air-proxy to auth-manager was found in `server/main.py` or the gateway routers.
 It is incorrect to assert such a bridge exists. The new endpoints explicitly
-use the hub's session dependency. The live ingress remains **OQ1**, a blocking
-verification, because Compose does not contain the remote tunnel rules.
+use the hub's session dependency. The live ingress is **OQ1, now answered**: the
+owner confirmed auth-manager serves `api.samosa-ai.com`, so the routes need no
+bridge and no JWT handling in the gateway.
 If live traffic actually goes only to air-proxy, implementation must stop at
 Task 1: neither installing a JWT endpoint there nor opening a host port is an
 acceptable inferred fix.
@@ -114,7 +132,8 @@ The historical completeness review predates the pin fix (`docs/completeness-revi
 its missing-pin verdict is superseded by `Proot.kt:72` and `ProotInstaller.kt:61`.
 `docs/licensing.md:85` and `docs/gotcha-changes.md:64` describe pushed delivery
 but imply no direct backend call; `ShellService.kt:49` proves the anonymous
-fallback exists. Use OQ4 and this contract for backend authorization, not those
+fallback exists. OQ4 is resolved: that fallback is expected to 401 and
+installation is Gotcha-driven. Use this contract for backend authorization, not those
 stale transport claims. The licensing release gate at `docs/licensing.md:61`
 remains unchanged. No claim is made that public source is already available.
 
@@ -122,7 +141,7 @@ remains unchanged. No claim is made that public source is already available.
 
 ```text
 Gotcha session + GET /gotcha/shell/release
-  -> existing public /me ingress (verify OQ1)
+  -> existing public /me ingress (OQ1 answered: auth-manager)
   -> air-auth-manager shell_routes (before generic /v1 proxy)
   -> get_current_user + current DB tier + issue limiter
   -> GitHub metadata/checksum (Redis metadata TTL 600)
@@ -174,8 +193,9 @@ Runtime path: Gotcha session -> issue -> `offerRuntime(version,url,sha256)` ->
 companion capability-only GET -> stored-user fresh account/tier -> disk cache ->
 pin-checked install. Existing call sites: `ShellService.kt:230`, `:254`;
 metadata fallback without session: `RuntimeSource.kt:82`. Do not apply the APK
-session-required serve skeleton to the runtime route. OQ4 blocks runtime rollout
-until the owner accepts pushed delivery or separately approves a public design.
+session-required serve skeleton to the runtime route. OQ4 is resolved: the route
+answers 401 to an anonymous caller, and Gotcha is the only issuer that pushes a
+bundle (see OQ4).
 
 | Runtime resource | Exact planned value |
 |---|---|
@@ -211,17 +231,21 @@ Run commands from the named repository in an isolated approved development
 checkout; tests must use fake upstreams/temp directories, never production data.
 No task authorizes deployment, messaging, secret-file edits or a live restart.
 
-### 1. Establish the public session route
+### 1. Confirm the public session route
 
-**Change:** record verified ingress evidence beside OQ1 in this document before
-changing any backend route. Read `AIR/air-auth-manager/main.py`,
-`AIR/server/main.py`, and the Cloudflare dashboard's sanitized ingress rule
-for `api.samosa-ai.com` (hostname, path expression and service only).
-**Why:** prevents implementing a working private endpoint unreachable by Gotcha.
-**Acceptance:** identify the service reached by `/me` and all four canonical
-shell paths, plus whether any deployed consumer uses retired `/v1` APK paths;
-prove `/me` is hub session auth. If conflicting, leave OQ1 open and block rollout
-and routing-dependent implementation; do not invent an adapter.
+**Change:** record the ingress evidence beside OQ1 in this document before
+changing any backend route. The owner has confirmed auth-manager serves
+`api.samosa-ai.com`; this task records the tunnel's Public Hostname and path
+expression so the confirmation is reproducible, not verbal.
+Read `AIR/air-auth-manager/main.py`, `AIR/server/main.py`, and the Cloudflare
+dashboard's sanitized ingress rule for `api.samosa-ai.com` (hostname, path
+expression and service only).
+**Why:** proves the confirmed origin forwards `/gotcha/*` unchanged and that no
+deployed consumer still uses retired `/v1` APK paths.
+**Acceptance:** the matching Public Hostname points at auth-manager and does not
+strip or rewrite `/gotcha/*`; no deployed consumer uses retired `/v1/gotcha/shell/*`.
+If the tunnel rewrites paths, record it and adapt routing in the backend — do
+not invent a gateway adapter.
 **Verify:** from AIR, `rg -n 'include_router|user_routes|proxy_routes' air-auth-manager/main.py server/main.py`;
 `curl --silent --output /dev/null --write-out '%{http_code}\n' https://api.samosa-ai.com/me`
 (no credentials; status alone is not proof of origin). Operator reads Cloudflare
@@ -377,7 +401,9 @@ only its successful result can reach `launch`.
 silent install, error stays in settings; Reset/Uninstall unaffected. Gotcha already declares `REQUEST_INSTALL_PACKAGES` at
 `app/src/main/AndroidManifest.xml:79` and a non-exported FileProvider at `:198`;
 reuse these without widening paths or adding companion permissions.
-OQ3 blocks changes to runtime entitlement call sites, not downloader unit work.
+OQ3 is resolved: remove the runtime enforcement call sites, keep the tier read
+for the issue path, and amend the "Offline" and "When Pro ends" bullets in
+Gotcha's `docs/plan.md`.
 **Verify:** `rg -n 'ShellEntitlement|ACTION_INSTALL_PACKAGE|REQUEST_INSTALL_PACKAGES|FileProvider' app/src/main`;
 `./gradlew testDebugUnitTest detekt lintDebug` from Gotcha. Verify installation,
 cancellation and update on a real arm64 phone; record actual results.
@@ -427,8 +453,9 @@ session headers (`RuntimeSource.kt:82`; `Download.kt:30`).
 serve 200; downgrade after issue/during fill 403; unknown/expired/cross-kind
 404; non-GET 405; Range 416; disabled 503. Return a same-origin absolute URL
 constructed only from `SHELL_PUBLIC_ORIGIN`. Literal route precedes token route
-and neither enters the `/v1` proxy. OQ4 remains a rollout blocker, not a reason
-to weaken the implemented fail-closed issuance contract.
+and neither enters the `/v1` proxy. OQ4 is resolved: fail-closed issuance stands,
+and the anonymous fallback is expected to 401 until the runtime repository is
+public.
 **Verify:** `python -m pytest air-auth-manager/tests/test_shell_runtime_routes.py -q`.
 **DO NOT:** copy the APK's serve dependency; invent wrong-holder rejection;
 accept session JWT as runtime URL token; log URL or pin-refusal exceptions with
@@ -461,8 +488,9 @@ is not a server token renewal mechanism (`RuntimeSource.kt:166`).
 runtimeInstalling; metadata refusal is actionable and does not loop. Failed or
 expired source triggers a fresh authenticated offer before retry, not a reliance
 on anonymous fallback. A wrong backend digest/version still fails on companion.
-OQ3 blocks alteration of existing runtime entitlement policy. OQ4 blocks claiming
-that automatic first-use fallback is functional without a pushed source.
+OQ3 is resolved: the runtime gate is removed, so download-only behaviour is the
+intended end state. OQ4 is resolved: automatic first-use fallback is not
+functional without a pushed source, by design.
 **Verify:** from Gotcha, `./gradlew testDebugUnitTest --tests '*ShellInterfacePinTest*' --tests '*ShellRuntimeDownloadTest*'`;
 from Gotcha-Shell, `./gradlew testDebugUnitTest --tests '*RuntimeSourceTest*' --tests '*PushedRuntimeSourceTest*' --tests '*ProotInstallerTest*'`.
 **DO NOT:** hand-edit the copied AIDL contract, add new Binder fields, weaken
@@ -1007,7 +1035,8 @@ endpoint and does not verify production ingress, publication or this contract.
 
 ## Rollout
 
-1. Resolve OQ1, remaining OQ2, OQ4 and log-redaction evidence before enabling issuance. Verify
+1. Confirm OQ1's answered ingress (routes served by the same hub as `/me`, not
+   forwarded by catch-all), resolve remaining OQ2 and log-redaction evidence before enabling issuance. Verify
    the new routes are served by the same hub as `/me`, not forwarded by catch-all.
 2. Implement/test on isolated fixtures with `SHELL_DOWNLOAD_ENABLED=false`
    and `SHELL_RUNTIME_DOWNLOAD_ENABLED=false`.
@@ -1025,7 +1054,8 @@ endpoint and does not verify production ingress, publication or this contract.
    Stage with fake accounts/releases, then an internal signed private release; perform
    cold/warm download, retry, downgrade and disable tests. User-facing links
    and network traffic must remain on the configured AIR origin.
-6. Resolve OQ3 before advertising download-only runtime behavior. Enable via
+6. OQ3 is resolved: remove the runtime gate and amend Gotcha's `docs/plan.md`.
+   Enable via
    normal approved deployment process, monitor status-only counters, disk usage,
    cache hit rate and upstream failures. Do not collect token-path labels.
 7. Only after the source gate and paired Gotcha interface-6 integration tests
@@ -1064,9 +1094,9 @@ remove installed runtimes as a distribution rollback.
 
 | Assumption | Required verification |
 |---|---|
-| Hub is the public session entry point as repository docs describe. | Task 1 / OQ1; live ingress is unverified, rollout blocked. |
+| Hub is the public session entry point as repository docs describe. | RESOLVED (OQ1): owner confirms auth-manager serves `api.samosa-ai.com`. Record the tunnel's Public Hostname and confirm `/gotcha/*` is not rewritten. |
 | Companion default is `https://api.samosa-ai.com`; actual overrides and Gotcha origin agree. | Default is proved by `app/build.gradle.kts:35`, debug/release fields `:106`, `:118`; remaining OQ2 reads below. Do not confuse companion BACKEND_BASE_URL with Gotcha SAMOSA_API_URL. |
-| AIR-owned means the AIR stack, including auth-manager, not specifically `server/` gateway. | Evidence table and chosen endpoint ownership; if stakeholder requires gateway process ownership, resolve OQ1 rather than silently changing auth. |
+| AIR-owned means the AIR stack, specifically auth-manager, which the owner confirms terminates `api.samosa-ai.com`. | Confirmed by the owner (OQ1); gateway ownership would require a different auth design. |
 | Single VPS local filesystem, multiple processes at most; flock/atomic rename available. | `python -m pytest air-auth-manager/tests/test_shell_cache.py -q` exercises cross-process locking in staging; multi-host/shared NFS is out of scope. |
 | Published assets will be kept immutable operationally; this is not proven by CI. | `.github/workflows/release.yml:248` creates rather than overwrites a release, but does not prove future edits impossible. Record approved digest/asset id; fail on mutation. Runtime pin changes require a new APK (`Proot.kt:68`). |
 | Runtime source/notices will be publicly reachable before distribution. | NOT satisfied by private source. OQ5 verifies exact archive/source mapping, SOURCE.txt and licences; APK now carries only its own bundled-code notices (`docs/licensing.md:18`, `:55`, `:61`). |
@@ -1079,19 +1109,18 @@ remove installed runtimes as a distribution rollback.
 
 ## Open questions
 
-- **OQ1 — What is the live ingress route?** The prompt says public traffic reaches
-  air-proxy, whereas `AIR/VPS_MIGRATION_PLAN.md:222` says auth-manager. No
-  reverse session bridge is evidenced. Exact next read: Cloudflare Zero Trust
-  → Networks → Tunnels → the deployed tunnel → Public Hostnames, matching
-  `api.samosa-ai.com` and `/me`, `/gotcha/shell/release`,
-  `/gotcha/shell/download/*`, `/gotcha/shell/runtime/latest`,
-  `/gotcha/shell/runtime/*`, and retired `/v1/gotcha/shell/*`; record
-  hostname/path/service only and whether any client already uses retired paths. Run the
-  credential-free curl in Task 1 and an operator-controlled session smoke that
-  reports only status and `user.tier.id`, never the session or full profile.
-  If the only origin really is :11732, ask the owner for the missing ingress/
-  proxy configuration or approval of an explicit routing correction before
-  implementing that correction. Do not fabricate forwarding that source lacks.
+- **OQ1 — RESOLVED (owner, 2026-11-21): `api.samosa-ai.com` is served by
+  auth-manager.** The session dependency (`get_current_user`) and the tier
+  live on the process that terminates public traffic, so the four
+  `/gotcha/shell/*` routes need no session bridge and no JWT handling in
+  `server/core/auth.py`. This agrees with `AIR/VPS_MIGRATION_PLAN.md:222` and
+  supersedes the prompt's claim that public traffic reaches air-proxy.
+  Consequence for Task 1: the ingress read is now a confirmation, not a
+  blocker — record the tunnel's Public Hostname for `api.samosa-ai.com` and
+  its path expression beside this note, and confirm it does not strip or
+  rewrite `/gotcha/*`. The retired `/v1/gotcha/shell/*` subtree still gets an
+  explicit 404 before `proxy_routes` (see "Prefix resolution"). Do not add a
+  forwarding rule: the route belongs on auth-manager itself.
 - **OQ2 — Partly answered: companion default/build wiring is known.**
   `app/build.gradle.kts:35` reads `-PbackendBaseUrl`, default
   `https://api.samosa-ai.com`; `:106` and `:118` emit debug/release
@@ -1103,26 +1132,59 @@ remove installed runtimes as a distribution rollback.
   generated BuildConfig; never private properties/env/signing files. Release
   notes are insufficient: `.github/workflows/release.yml:105` prints the
   RuntimeSource default, which can differ from a property override.
-- **OQ3 — How should the existing client runtime gate be migrated?** Download-only
-  gating is accepted, but `Gotcha/app/src/main/java/com/gotcha/tools/ShellEntitlement.kt:59`
-  describes the runtime offline window and `docs/plan.md:173` retains that policy. Exact
-  inventory: `rg -n 'ShellEntitlement|allowedUntil|OFFLINE_WINDOW_MILLIS' app/src/main app/src/test`
-  from Gotcha. Ask whether a separate coordinated Gotcha change removes those
-  runtime checks or this delivery covers downloads only with a documented legacy
-  gate until migration. Do not claim download-only behavior is already true,
-  add companion enforcement, or treat this question as reopening the decision.
+- **OQ3 — RESOLVED (owner, 2026-11-21): download-only gating; remove the
+  runtime gate.** The earlier licensing PR was scoped to separating GPL
+  binaries from the paid app and deliberately did not touch delivery, so the
+  runtime gate in `Gotcha/app/src/main/java/com/gotcha/tools/ShellEntitlement.kt:59`
+  is legacy, not intent. Decided behaviour:
+  - The tier is checked when the APK is issued and again on every serve
+    request. That stays.
+  - Once installed and running, the shell does not re-check the tier. No
+    `OFFLINE_WINDOW_MILLIS` cutoff, no shut-off on downgrade, no
+    `allowedUntil()` expiry.
+  - `docs/plan.md` (the "Offline" and "When Pro ends" bullets under
+    "Pro access") is superseded for the runtime and must be amended in the
+    same Gotcha change that removes the call sites.
+  - The companion gains no licence check. `CallerCheck` and the signature
+    permission stay exactly as they are.
+  - Consequence to state plainly: a shared or leaked APK keeps working for
+    anyone holding a Gotcha signed with the release key. That is the accepted
+    trade recorded in "Decisions" item 6, not a regression discovered later.
+  Scope note for the implementing model: this is a **Gotcha** change, not a
+  companion change. Do not delete `ShellEntitlement` wholesale — the
+  download/issue path still needs the tier; remove only the runtime
+  enforcement call sites and the offline-window policy.
 
-- **OQ4 — Will the owner accept pushed-only authenticated delivery with a 401
-  anonymous metadata fallback?** Exact source reads:
-  `nl -ba app/src/main/java/com/gotcha/shell/ShellService.kt` (48–49),
-  `nl -ba app/src/main/java/com/gotcha/shell/runtime/RuntimeSource.kt` (80–83,
-  173–190), and `docs/gotcha-changes.md:62`. Code proves the companion asks
-  anonymously; tier-gated issuance cannot authenticate that request. This
-  contract chooses 401 and requires Gotcha to issue/re-offer via its session.
-  The owner must confirm this product behavior, or separately authorize public
-  runtime discovery after the source gate. Until resolved, do not enable runtime
-  rollout or promise an anonymous first-use path. No session in companion, no
-  new licence gate and no anonymous token minting as an inferred workaround.
+- **OQ4 — RESOLVED (owner, 2026-11-21): investigate and apply the recommended
+  path.** Investigation result, verified against source:
+  - `ShellService.kt:49` builds `PushedRuntimeSource(RuntimeSource.backend(...))`.
+  - `PushedRuntimeSource.resolve()` (`RuntimeSource.kt:149-155`) returns the
+    pushed bundle when one is held and unexpired, and **otherwise calls the
+    fallback unconditionally**.
+  - `BackendRuntimeSource.resolve()` (`RuntimeSource.kt:190`) does
+    `check(code == HTTP_OK)` — any non-200 throws, with no retry and no
+    distinguishing of 401 from a network error.
+  So under a tier-gated `/gotcha/shell/runtime/latest` that answers 401 to an
+  anonymous caller, the failure is: no pushed bundle (fresh install, TTL
+  expired, or Gotcha never offered) → fallback → 401 → **install fails hard**.
+  Recommended and adopted:
+  - The endpoint keeps its tier gate and returns **401** to a caller with no
+    session. It does not mint anonymous tokens and does not serve metadata
+    anonymously.
+  - Gotcha is the only issuer. It must offer the bundle over Binder
+    (`offerRuntime`) *before* the companion starts installing, and re-offer on
+    a failed or expired download.
+  - The companion's direct fallback stays as a code path but is expected to
+    fail closed; installation is a Gotcha-driven step, not a lazy side effect
+    of the first spawn (`docs/licensing.md:98-101` says the same).
+  - The 10-minute pushed TTL (`RuntimeSource.kt:167`) is shorter than a slow
+    first-use install on a metered connection. Gotcha must re-offer rather
+    than assume one push covers the install.
+  - Optional, only after the runtime repository is public (OQ5): the compiled
+    `DEFAULT_BASE_URL` fallback becomes reachable and the anonymous path then
+    genuinely works. Do not enable it as a workaround before that.
+  This is a **Gotcha + plan** change on the call-site side; the companion
+  needs no edit for the decision itself.
 - **OQ5 — Is the exact runtime release/source publicly available?** The local
   policy still records private source (`docs/licensing.md:22`, `:61`); this
   revision has not checked remote visibility/assets. Exact future anonymous
