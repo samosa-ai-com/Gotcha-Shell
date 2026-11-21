@@ -259,7 +259,44 @@ only the matching routing fields. No token export or secrets inspection.
 **Change:** `AIR/air-auth-manager/settings.py` gets the exact settings above;
 new `AIR/air-auth-manager/shell_download.py` defines immutable `ReleasePin`
 (`version: str, release_id: int, asset_id: int, sha256: str, size_bytes: int`)
-and `DownloadGrant` (pin plus `kind: Literal["apk"], user_id: str, issued_at: int`). New
+and `DownloadGrant`. Define `DownloadGrant` exactly like this, so every access
+in the route skeletons below resolves — the Redis record is flat (`asdict(pin)`
+merged with the three grant fields), while the in-code object nests the pin and
+exposes `version`/`size_bytes` as delegating properties:
+
+```python
+@dataclass(frozen=True)
+class DownloadGrant:
+    pin: ReleasePin
+    kind: str                 # "apk" or "runtime"
+    user_id: str
+    issued_at: int
+
+    # Delegating accessors: the route skeletons use grant.version and
+    # grant.size_bytes. Do not also store flat copies of these fields.
+    @property
+    def version(self) -> str: return self.pin.version
+    @property
+    def size_bytes(self) -> int: return self.pin.size_bytes
+    @property
+    def sha256(self) -> str: return self.pin.sha256
+
+    @classmethod
+    def from_record(cls, raw: str, expected_kind: str) -> "DownloadGrant":
+        """Parse the flat Redis JSON. Schema errors are 503 (corrupt record);
+        a legitimate record for the wrong artefact is 404 (see below)."""
+        data = json.loads(raw)                      # ValueError -> 503
+        kind = data["kind"]                         # KeyError -> 503
+        if kind != expected_kind:                   # wrong artefact -> 404
+            raise shell_error(404, "SHELL_DOWNLOAD_INVALID")
+        return cls(
+            pin=ReleasePin(version=data["version"], release_id=int(data["release_id"]),
+                           asset_id=int(data["asset_id"]), sha256=data["sha256"],
+                           size_bytes=int(data["size_bytes"])),
+            kind=kind, user_id=data["user_id"], issued_at=int(data["issued_at"]),
+        )
+```
+New
 `AIR/air-auth-manager/schemas/shell.py` is NOT required: keep response models
 `ShellReleaseResponse` in the new route module to avoid assuming a schemas package.
 **Why:** one schema prevents silently switching assets on retries.
@@ -593,7 +630,9 @@ async def validate_download_token(token: str, user_id: str) -> DownloadGrant:
     if raw is None:
         raise invalid
     try:
-        grant = DownloadGrant.from_json(raw)  # strict types/fields, pin validation
+        grant = DownloadGrant.from_record(raw, "apk")  # strict types/fields, pin validation
+    except HTTPException:
+        raise  # wrong artefact -> 404 from from_record; do not turn it into 503
     except (ValueError, TypeError, KeyError):
         raise shell_error(503, "SHELL_RELEASE_UNAVAILABLE") from None
     if grant.user_id != user_id:
@@ -787,7 +826,7 @@ data class ShellRelease(
     @SerialName("expires_in_seconds") val expiresInSeconds: Int
 )
 interface ShellDownloadApi {
-    @GET("v1/gotcha/shell/release")
+    @GET("gotcha/shell/release")
     suspend fun release(@Header("Authorization") bearer: String): ShellRelease
 
     @Streaming
@@ -894,7 +933,9 @@ async def validate_runtime_token(token: str) -> DownloadGrant:
     if raw is None:
         raise shell_error(404, "SHELL_DOWNLOAD_INVALID")
     try:
-        grant = DownloadGrant.from_runtime_json(raw)  # validates kind + 4 MiB cap
+        grant = DownloadGrant.from_record(raw, "runtime")  # validates kind + 4 MiB cap
+    except HTTPException:
+        raise  # wrong artefact -> 404 from from_record; do not turn it into 503
     except (ValueError, TypeError, KeyError):
         raise shell_error(503, "SHELL_RELEASE_UNAVAILABLE") from None
     return grant  # no caller-user comparison: runtime URL is the capability
@@ -1161,12 +1202,14 @@ remove installed runtimes as a distribution rollback.
   - `PushedRuntimeSource.resolve()` (`RuntimeSource.kt:149-155`) returns the
     pushed bundle when one is held and unexpired, and **otherwise calls the
     fallback unconditionally**.
-  - `BackendRuntimeSource.resolve()` (`RuntimeSource.kt:190`) does
+  - `BackendRuntimeSource.resolve()` (`RuntimeSource.kt:193`) does
     `check(code == HTTP_OK)` — any non-200 throws, with no retry and no
     distinguishing of 401 from a network error.
   So under a tier-gated `/gotcha/shell/runtime/latest` that answers 401 to an
   anonymous caller, the failure is: no pushed bundle (fresh install, TTL
   expired, or Gotcha never offered) → fallback → 401 → **install fails hard**.
+  `BackendRuntimeSource.resolve()` (`RuntimeSource.kt:193`) is the line that
+  throws.
   Recommended and adopted:
   - The endpoint keeps its tier gate and returns **401** to a caller with no
     session. It does not mint anonymous tokens and does not serve metadata
@@ -1177,7 +1220,7 @@ remove installed runtimes as a distribution rollback.
   - The companion's direct fallback stays as a code path but is expected to
     fail closed; installation is a Gotcha-driven step, not a lazy side effect
     of the first spawn (`docs/licensing.md:98-101` says the same).
-  - The 10-minute pushed TTL (`RuntimeSource.kt:167`) is shorter than a slow
+  - The 10-minute pushed TTL (`RuntimeSource.kt:166`) is shorter than a slow
     first-use install on a metered connection. Gotcha must re-offer rather
     than assume one push covers the install.
   - Optional, only after the runtime repository is public (OQ5): the compiled

@@ -264,7 +264,7 @@ This applies to access logs, CDN logs, traces and Android debug HTTP logs too.
 
 OQ1 — RESOLVED: owner confirms auth-manager serves `api.samosa-ai.com`. Still
 record the tunnel's Public Hostname and path expression, and confirm no consumer
-of the retired APK paths remains (`AIR/air-auth-manager/main.py:518`).
+of the retired APK paths remains (`AIR/air-auth-manager/main.py:518-536`).
 OQ2: partly answered for the companion: `backendBaseUrl` defaults to
 `https://api.samosa-ai.com` and feeds debug/release `BACKEND_BASE_URL`
 (`app/build.gradle.kts:35`, `:106`, `:118`); actual build overrides and Gotcha's

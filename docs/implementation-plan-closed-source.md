@@ -2284,8 +2284,8 @@ Design against these; do not build them now.
 
 | Contract point | Shape | Why it matters here |
 |---|---|---|
-| **Runtime pin rotation** | an endpoint, say `GET /v1/gotcha/shell/runtime`, returning `{version, url, sha256, size_bytes}` for the PRoot bundle | lets the pin change without shipping an APK; the APK keeps its own pin as the default and only *replaces* it with a backend answer that is served over HTTPS from the Samosa Air proxy. **The backend answer must never be trusted more than the built-in pin: accept it only if its `sha256` is 64 hex characters and the bundle matches it.** |
-| **Pro gate on the APK** | existing `GET /v1/gotcha/shell/release` (`docs/backend-download-spec.md`) | unchanged; the APK is smaller and has no GPL content |
+| **Runtime pin rotation** | an endpoint, `GET /gotcha/shell/runtime/latest`, returning `{version, url, sha256}` for the PRoot bundle | lets the pin change without shipping an APK; the APK keeps its own pin as the default and only *replaces* it with a backend answer that is served over HTTPS from the Samosa Air proxy. **The backend answer must never be trusted more than the built-in pin: accept it only if its `sha256` is 64 hex characters and the bundle matches it.** |
+| **Pro gate on the APK** | `GET /gotcha/shell/release` (`docs/backend-download-spec.md`) | unchanged; the APK is smaller and has no GPL content |
 | **Pro gate on the runtime** | *deliberately none* | the bundle is public GPL software; gating its download would add nothing (anyone may have it) and would make first run depend on an auth round trip |
 | **Entitlement** | `ShellEntitlement` in Gotcha | unchanged |
 

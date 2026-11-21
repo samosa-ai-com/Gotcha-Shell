@@ -348,8 +348,9 @@ for two separate reasons, one structural and one specific to this change.
    `CompanionMessages.versionMismatch` to "older than Gotcha expects".
    Relax `LinuxShellScreen.kt:191` from `==` to `>=` so a newer companion is
    not shown as broken.
-3. Add the backend call for `GET /v1/gotcha/shell/runtime` (session-authed,
-   alongside the existing `/v1/gotcha/shell/release` client) and call
+3. Add the backend call for `GET /gotcha/shell/runtime/latest` (session-authed,
+   alongside the existing `GET /gotcha/shell/release` client; see
+   `docs/backend-download-spec.md` for the canonical route family) and call
    `offerRuntime(version, url, sha256)` **before** the first shell call and
    before `install`/`installRuntime`.
 4. Add `installRuntime(callback)` to `CompanionShellManager` and surface the
@@ -392,11 +393,13 @@ would hit the following, in rough order of how much time each would waste.
    Gotcha is the real consumer) the doc must say plainly that this body is
    **Gotcha's** contract and that Gotcha re-shapes it into
    `offerRuntime(version, url, sha256)`.
-2. **The endpoint path disagrees with the code.** The doc says
+2. **The endpoint path disagrees with the code.** *(Resolved by PR #4: the
+   canonical family is now `/gotcha/shell/*` with no `/v1`, matching the
+   compiled path.)* The doc said
    `GET /v1/gotcha/shell/runtime`; the companion compiles
    `https://api.samosa-ai.com` + `/gotcha/shell/runtime/latest`
    (`RuntimeSource.kt:77-80`) — no `/v1`, plus a `/latest` suffix. One of the
-   two is wrong and nothing in CI compares them.
+   two was wrong and nothing in CI compares them.
 3. **The doc says the companion never calls the backend; the code says it
    does.** `air-backend-requirement.md` ("The companion never calls the
    backend and holds nothing but the URL") versus `ShellService.kt:48-49`,
@@ -441,9 +444,10 @@ would hit the following, in rough order of how much time each would waste.
    entirely and treats a missing `Content-Length` as "unknown"
    (`Download.kt:41`). Harmless, but the doc should not imply the client
    validates them.
-10. **Inconsistent with its sibling contract.** `backend-download-spec.md` and
-    `docs/shell-download-plan.md` use a *relative* `download_path`
-    (`/v1/gotcha/shell/download/{token}`) resolved against a configured
+10. **Inconsistent with its sibling contract.** *(Resolved by PR #4: both
+    contracts now use one `/gotcha/shell` family.)* `backend-download-spec.md` and
+    `docs/shell-download-plan.md` used a *relative* `download_path`
+    (`/gotcha/shell/download/{token}`) resolved against a configured
     origin, with a documented client-side regex; the runtime contract requires
     an *absolute* `download_url`. Both choices are defensible, but one backend
     implementing two adjacent endpoints two different ways is a smell worth a
@@ -510,7 +514,8 @@ would hit the following, in rough order of how much time each would waste.
     versus `/latest`), the exact JSON shape Gotcha consumes, whether the
     companion keeps an unauthenticated fallback at all, and the
     never-replace-an-asset operational rule.
-21. Implement `GET /v1/gotcha/shell/runtime` plus the serve endpoint.
+21. Implement `GET /gotcha/shell/runtime/latest` plus the serve endpoint
+    (route family settled in PR #4).
 22. Gotcha: the seven-item list in [the Gotcha-side gap](#the-gotcha-side-gap)
     — AIDL copy, lock, `<` check, backend client, `offerRuntime`,
     `installRuntime` UX, runtime-missing messages, licences screen, changelog.

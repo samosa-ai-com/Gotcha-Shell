@@ -220,7 +220,7 @@ for the runtime repository or broaden either credential to both repositories.
 - Pin equality before fetch and hash equality before unpack are implemented in
   `ProotInstaller.kt:61`, `:86`; the backend cannot rotate the compiled pin.
 - Archive cap 4 MiB, expanded cap 16 MiB, bounded extraction in
-  `ProotInstaller.kt:235`; HTTPS checks in `Download.kt:90`.
+  `ProotInstaller.kt:235`; HTTPS checks in `Download.kt:77-84`.
 - Pushed URL cache is 10 minutes (`RuntimeSource.kt:166`), not the server TTL.
 - Interface 6 integration in Gotcha is a separate prerequisite described by
   `docs/gotcha-changes.md:10`, `:62`, `:85`; do not add companion credentials,
