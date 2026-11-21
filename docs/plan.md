@@ -133,9 +133,11 @@ change settings and memory. So:
 - Jobs, and any `run` that may take long, run under a foreground service.
   Without it the spike's `apt install` was killed after about 7 minutes in
   the background, taking the whole companion process with it.
-- Licences: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3. Gotcha is
-  already GPL-family, and the companion's source is published with its
-  releases.
+- Licences: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3. They are
+  not part of the app's own code and, after the conversion in
+  [implementation-plan-closed-source.md](implementation-plan-closed-source.md),
+  not in the APK: the runtime is downloaded and runs as a separate process.
+  See [licensing.md](licensing.md).
 
 ## Changes in Gotcha
 
@@ -194,7 +196,7 @@ as they are signed in to Samosa.
 
 ## Distribution
 
-Decided 2026-11-13, changed 2026-11-14.
+Decided 2026-11-13, changed 2026-11-14 and 2026-11-20.
 
 - **The companion is private.** This repository stays private and the APK
   is not published anywhere public: not in Gotcha's APK, not on a public
@@ -221,13 +223,21 @@ Decided 2026-11-13, changed 2026-11-14.
 - **Secrecy is not the protection.** Anyone who has the APK can decompile
   it. What stops other apps using the service is the signature permission
   and the caller certificate check.
-- **Licences.** PRoot (GPL-2.0) and talloc (LGPL-3.0) ship inside the APK
-  as a separate executable. Whoever receives the APK, testers included, is
-  entitled to the source of those two parts as built, with local changes.
-  Keeping the companion's own code private and charging for it are both
-  compatible with that, subject to legal review. The repository's
-  `LICENSE` file is AGPL-3.0 today, which does not fit a private,
-  proprietary app; the user decides its replacement.
+- **Licences.** Changed 2026-11-20: no GPL or LGPL binary ships in the APK.
+  PRoot (GPL-2.0), talloc (LGPL-3.0) and libandroid-shmem (BSD-3) are
+  downloaded on first use from a separate repository that holds their
+  corresponding source, and run as a separate process. The companion's own
+  code is proprietary; the root `LICENSE` is no longer AGPL-3.0. The rule and
+  its reasons are in [licensing.md](licensing.md) and the conversion is in
+  [implementation-plan-closed-source.md](implementation-plan-closed-source.md).
+- **The Linux runtime is a second download.** About 250 KB, owned by the
+  companion and separate from the rootfs. `gotcha-proot-dist` is private
+  while the change is built and becomes public at release, so the Samosa
+  backend holds the read-only GitHub token and gives Gotcha a temporary
+  download URL; no token reaches a phone. The companion downloads it, checks
+  the SHA-256 compiled into its APK, and shows progress in its notification;
+  Gotcha mirrors that progress in Settings ▸ Linux shell. Contract:
+  [air-backend-requirement.md](air-backend-requirement.md).
 
 ## Phases
 
@@ -298,6 +308,9 @@ risk is there, and its results shape the interface.
   checked on a phone.
 - **A Play Store build of Gotcha could not install the companion.** Play
   policy does not allow it. The direct-download build can.
+- **First run needs the internet twice.** The Linux runtime (about 250 KB)
+  and the rootfs (about 60–100 MB) are both downloaded. Without a network
+  the shell cannot start at all, not even to print a version.
 
 ## Open decisions
 
@@ -309,7 +322,10 @@ risk is there, and its results shape the interface.
    the companion is ready.
 4. Rootfs downloaded on first use (about 60–100 MB), or also an offline
    companion build with it bundled?
+   The Linux runtime (PRoot) cannot be bundled in any build that is given to
+   anyone, whatever is decided for the rootfs: see [licensing.md](licensing.md).
 5. Should the shell get any shared-storage access at all (for example one
    folder outside `Gotcha/`), or stay file-descriptor only?
-6. Licence for the companion's own code, replacing the AGPL-3.0 `LICENSE`
-   file, and where the PRoot and talloc sources are offered to recipients.
+6. ~~Licence for the companion's own code~~ Decided 2026-11-20: proprietary,
+   and the GPL parts are downloaded rather than shipped. See
+   [licensing.md](licensing.md).
