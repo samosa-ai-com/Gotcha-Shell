@@ -59,6 +59,26 @@ class PushedRuntimeSourceTest {
         PushedRuntimeSource(Fixed(fallbackUrl)).offer("", PUSHED, SHA)
     }
 
+    @Test
+    fun aPushedBundleExpires() {
+        var now = 1_000L
+        val source = PushedRuntimeSource(Fixed(fallbackUrl), ttlMs = 10_000L, clock = { now })
+        source.offer("1", PUSHED, SHA)
+        assertTrue(source.hasPushed)
+        now += 10_001L
+        assertFalse(source.hasPushed)
+        assertEquals(fallbackUrl, source.resolve().url)
+    }
+
+    @Test
+    fun clearFallsBackImmediately() {
+        val source = PushedRuntimeSource(Fixed(fallbackUrl))
+        source.offer("1", PUSHED, SHA)
+        source.clear()
+        assertFalse(source.hasPushed)
+        assertEquals(fallbackUrl, source.resolve().url)
+    }
+
     private companion object {
         const val PUSHED = "https://signed.example/b.tar.gz?sig=abc"
         const val SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

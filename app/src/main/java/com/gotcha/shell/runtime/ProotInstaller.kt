@@ -54,11 +54,15 @@ class ProotInstaller(
             val bundle = source.resolve()
             // Before a single byte is fetched: the pin in the signed APK wins
             // over anything a backend or Gotcha says (security-audit.md F1).
-            require(bundle.sha256 == pinnedSha256) {
+            // check() rather than require(), so every refusal raised here is an
+            // IllegalStateException — the type ShellService turns into an error
+            // message. require() would throw IllegalArgumentException, which
+            // escaped the service uncaught.
+            check(bundle.sha256 == pinnedSha256) {
                 "The runtime offered is not the one this build installs"
             }
-            require(bundle.version == Proot.PINNED_VERSION) {
-                "The runtime offered is version ${bundle.version}, not ${Proot.PINNED_VERSION}"
+            check(bundle.version == pinnedVersion) {
+                "The runtime offered is version ${bundle.version}, not $pinnedVersion"
             }
             val archive = File(cacheDir, ARCHIVE_NAME)
             try {
@@ -67,9 +71,13 @@ class ProotInstaller(
                 progress.report(PHASE_DOWNLOAD, 0, -1)
                 try {
                     Download.fetch(bundle.url, archive, PHASE_DOWNLOAD, progress, MAX_ARCHIVE_BYTES)
-                } catch (e: java.io.IOException) {
-                    // A pushed URL that no longer works must not be retried
-                    // forever; drop it so the next attempt asks afresh.
+                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                    // A pushed URL that no longer works must not be retried for
+                    // the rest of its TTL; drop it so the next attempt asks
+                    // afresh. Download.fetch reports a bad HTTP status (an
+                    // expired signed URL is a 403 or 410) as
+                    // IllegalStateException, not IOException, so catching only
+                    // IOException here would leave a dead URL cached.
                     (source as? PushedRuntimeSource)?.clear()
                     throw e
                 }
