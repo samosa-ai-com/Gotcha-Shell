@@ -1,124 +1,198 @@
 # Backend spec: Pro-only download of Gotcha Shell
 
 For whoever owns the Samosa backend (`AIR-Gotcha`, `air-auth-manager`).
-Written 2026-11-14. Nothing here is built yet.
+Written 2026-11-14; revised 2026-11-20. Nothing here is built yet.
+Implementation order, skeletons and verification: [shell-download-plan.md](shell-download-plan.md).
 
 ## What is needed
 
-One endpoint. Gotcha calls it when a Pro user taps "Enable Linux shell".
-It answers with a temporary download link for the Gotcha Shell APK, which
-lives in a private GitHub repository. The link is the only thing that leaves
-the server; the GitHub token never does.
+Two GET endpoints. Gotcha asks AIR for a temporary link when an eligible
+user taps "Enable Linux shell". AIR issues its own opaque token, then serves
+the APK bytes from a VPS disk cache. GitHub remains the origin of record in
+the private repository `samosa-ai-com/Gotcha-Shell`. No GitHub URL or credential
+leaves AIR. The companion (`com.gotcha.shell`) gets no entitlement code.
+This is download-only gating, deliberately without a runtime licence.
 
-Background: Gotcha Shell (`com.gotcha.shell`) is a companion app that gives
-Gotcha a Linux shell. It is for Pro subscribers only. Its APK is published
-as a release asset in the private repository `samosa-ai-com/Gotcha-Shell`.
+## Auth and ownership
 
-## Endpoint
+Implement both endpoints in `AIR-Gotcha/air-auth-manager/routes/shell_routes.py`,
+registered before `routes.proxy_routes` in `air-auth-manager/main.py`.
+Both require `Authorization: Bearer <Samosa session JWT>`, using
+`dependencies.get_current_user`, and a fresh database tier/account check.
+The download token is an additional capability, not a replacement session.
+Use the auth-manager user id, not the gateway user id.
+
+**Public routing is a rollout prerequisite (OPEN QUESTION OQ1).** Gotcha's
+`SamosaAuthApi.kt:129` calls `/me`, not `/v1/me`. Auth-manager implements it
+at `routes/user_routes.py:127`; its main registers it at `main.py:519`.
+Gateway `server/api/router.py:12`, `server/api/v1/router.py:11` and
+`server/api/v1/me.py:29` instead implement `/v1/me` with `user_api_key_auth`
+(`server/core/auth.py:574`), which refuses session JWTs.
+
+There is no evidenced air-proxy → auth-manager `/me` bridge. The checked-in
+`VPS_MIGRATION_PLAN.md:222` says the tunnel goes directly to auth-manager
+`:11734`, which then proxies unmatched `/v1/*` to air-proxy `:11732`
+(`air-auth-manager/routes/proxy_routes.py:563`). The Tailscale-only host
+binding in `compose.vps.yml:99` does not prevent cloudflared on `air_net`
+from reaching the container. The remotely managed ingress is not declared
+in that Compose file. Verify the live path before rollout; do not claim
+that a session JWT works on air-proxy, add JWT parsing there, or expose
+`:11734` publicly to work around missing evidence.
+
+## Issue endpoint
 
 `GET /v1/gotcha/shell/release`
 
-- **Auth:** the normal session JWT (`get_current_user`). Banned, deactivated
-  and erased accounts are refused as they are everywhere else.
-- **Plan check:** the user's tier must be in a configurable list, default
-  `["pro", "influencer"]` (Influencer carries Pro's features). Please make it a setting (for example `SHELL_ALLOWED_TIERS`),
-  not a constant, so another tier can be added without a deploy of Gotcha.
+- **Auth:** the session dependency above. Missing/invalid/expired/revoked
+  sessions and erased users: 401. Banned/deactivated users: existing 403 codes.
+- **Plan check:** `SHELL_ALLOWED_TIERS`, comma-separated, default
+  `pro,influencer`. `premium` and `free` are excluded by default. Read the
+  user's current `User.tier` server-side; never use a client-supplied tier.
+- **Rate limit:** six authenticated issue requests per user per rolling
+  counter window of 3,600 seconds, starting with the first request.
+- **Headers:** `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`.
 
 ### Success: 200
 
 ```json
 {
-  "version": "0.1.0",
-  "sha256": "9f2c…64 hex characters",
+  "version": "0.1.2",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "size_bytes": 12345678,
-  "download_url": "https://…temporary link…"
+  "download_path": "/v1/gotcha/shell/download/<opaque-token>",
+  "expires_in_seconds": 3600
 }
 ```
 
 | Field | Source |
 |---|---|
-| `version` | the release tag without its leading `v` |
-| `sha256` | first field of the release asset `Gotcha-Shell.apk.sha256` |
-| `size_bytes` | the `size` of the asset `Gotcha-Shell.apk` |
-| `download_url` | see "Getting the link" |
+| `version` | latest stable release tag without its leading `v` |
+| `sha256` | validated first field of `Gotcha-Shell.apk.sha256` |
+| `size_bytes` | positive `size` of `Gotcha-Shell.apk`, capped at 256 MiB |
+| `download_path` | AIR-owned relative path, resolved against the same configured Samosa origin |
+| `expires_in_seconds` | 3,600 seconds from Redis insertion; never extended on use |
 
-### Errors
+Mint with `secrets.token_urlsafe(32)`, not JWT. Redis key
+`shell:download:v1:<sha256-of-token>` stores `{user_id, version, release_id,
+asset_id, sha256, size_bytes, issued_at}` as JSON with `SET NX EX 3600`.
+The token is reusable during that hour for retries; every GET authenticates
+the session, compares user ids and rechecks account/tier. A new release does
+not change an existing token's pinned asset. Never substitute latest bytes.
+
+## Serve endpoint
+
+`GET /v1/gotcha/shell/download/{token}`
+
+After validation, return 200 with APK bytes, `Content-Type:
+application/vnd.android.package-archive`, exact `Content-Length`,
+`Content-Disposition: attachment; filename="Gotcha-Shell.apk"`,
+`Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`,
+`X-Content-Type-Options: nosniff`, and `Accept-Ranges: none`.
+No HTTP redirect is returned to Gotcha. Reject HEAD and other methods with
+405 before a generic proxy can handle them. Reject Range (including
+If-Range) with 416; the client restarts a failed transfer from byte zero.
+Expired, malformed, absent or wrong-user tokens have the same 404 response.
+Do not consume the token or refresh its TTL. Expiry/downgrade after streaming
+starts does not interrupt that transfer; every new request is checked again.
+
+### Errors (both endpoints where applicable)
 
 | Status | Body | When |
 |---|---|---|
-| 401 | as today | no or invalid session |
-| 403 | `{"detail": {"code": "SHELL_NOT_IN_PLAN", "message": "…"}}` | tier not in the allowed list |
-| 403 | as today (`ACCOUNT_BANNED`, `ACCOUNT_DEACTIVATED`) | account state |
-| 429 | as today | rate limit |
-| 503 | `{"detail": {"code": "SHELL_RELEASE_UNAVAILABLE", "message": "…"}}` | GitHub unreachable, no release, or an asset missing |
+| 401 | existing session error; missing bearer normalized to 401 | no valid session, revoked session or erased account |
+| 403 | `{"detail":{"code":"SHELL_NOT_IN_PLAN","message":"…"}}` | current tier not allowed, including downgrade after issue |
+| 403 | existing `ACCOUNT_BANNED`, `ACCOUNT_DEACTIVATED` | account state |
+| 404 | `{"detail":{"code":"SHELL_DOWNLOAD_INVALID","message":"…"}}` | token absent, expired, malformed or belongs to another user |
+| 405 | `{"detail":"Method Not Allowed"}` with `Allow: GET` | HEAD or any non-GET method |
+| 416 | `{"detail":{"code":"SHELL_RANGE_UNSUPPORTED","message":"…"}}` | Range or If-Range request |
+| 429 | `{"detail":"Shell download rate limit exceeded"}` with `Retry-After` | per-user issue or serve limit |
+| 503 | `{"detail":{"code":"SHELL_RELEASE_UNAVAILABLE","message":"…"}}` | disabled, Redis/DB unavailable, GitHub failure on miss, missing assets, corrupt metadata/file, cache lock timeout or disk full |
 
-Gotcha shows a different message for `SHELL_NOT_IN_PLAN` than for the
-others, so the code string matters.
+Auth/account failures precede token and tier errors; user binding precedes
+tier checking on serve. Non-GET rejection precedes auth. Disable check is
+after session authentication but before any cache use. A failure after 200
+headers truncates the stream; it cannot become a JSON 503.
 
-## Getting the link
+## GitHub origin and VPS cache
 
-1. **Find the release.** `GET https://api.github.com/repos/samosa-ai-com/Gotcha-Shell/releases/latest`
-   with the token. It lists the assets `Gotcha-Shell.apk` and
-   `Gotcha-Shell.apk.sha256` with their ids and sizes.
-2. **Read the checksum.** Download the `.sha256` asset (a few bytes) and
-   take the first whitespace-separated field.
-3. **Ask for the APK without following the redirect.**
-   `GET https://api.github.com/repos/samosa-ai-com/Gotcha-Shell/releases/assets/{asset_id}`
-   with `Accept: application/octet-stream`. GitHub answers 302 with a
-   `Location` header: a signed link that needs no token. Return that as
-   `download_url`.
+1. Fetch `/repos/samosa-ai-com/Gotcha-Shell/releases/latest` from GitHub's API.
+   Require a non-draft, non-prerelease tag and exactly the two named assets.
+2. Fetch the checksum asset; validate exactly 64 hex digits and the APK
+   filename. Cache validated metadata in Redis `shell:release:v1:latest`
+   for 600 seconds. Do not extend stale metadata when GitHub is unavailable.
+3. On a disk miss, fetch the pinned asset id using `Accept:
+   application/octet-stream`. Accept a direct 200 body or follow GitHub's
+   HTTPS asset redirect internally. Strip Authorization on the redirected
+   request. Permit only approved GitHub asset hosts; cap redirects at three.
+4. Write to a unique `.part` file on the same filesystem. Verify exact size
+   and SHA-256, fsync, then atomically rename to `<sha256>.apk`. Never expose
+   partial files. Stream the verified local file in bounded chunks.
 
-GitHub's documentation says the asset call may answer 200 with the file
-itself instead of a 302. If that ever happens, answer 503
-`SHELL_RELEASE_UNAVAILABLE` and log it; do not relay the file through the
-hub without a decision on bandwidth.
+Default `SHELL_CACHE_DIR=/var/lib/air-gotcha/shell-apks`, mapped by the existing
+parent mount to `/srv/samosa/data/air-gotcha/app-var/shell-apks`.
+Per-digest OS file locks coordinate workers on this one VPS. Wait at most
+60 seconds; return 503 if still busy. Limit the cache to 2 GiB including
+partial files; reserve space before filling. Evict least-recently-used
+verified files under the global cache lock; a token can refill its pinned
+asset after eviction. A cached verified APK remains usable during a GitHub
+outage if its token is valid. Metadata misses and APK misses fail closed.
 
-## The GitHub token
+## Settings, limits and logging
 
-- A fine-grained personal access token, or a GitHub App installation token,
-  limited to the one repository `samosa-ai-com/Gotcha-Shell` with read-only
-  access to its contents.
-- Supplied as an environment variable (for example
-  `GOTCHA_SHELL_GITHUB_TOKEN`). With it unset the endpoint answers 503.
-- Never returned, never logged.
+| Setting | Value / purpose |
+|---|---|
+| `GOTCHA_SHELL_GITHUB_TOKEN` | env-provided read-only contents token scoped solely to `samosa-ai-com/Gotcha-Shell`; unset/blank disables both endpoints, even warm cache |
+| `SHELL_DOWNLOAD_ENABLED` | `false` by default; explicit rollout/disable switch |
+| `SHELL_ALLOWED_TIERS` | `pro,influencer`; empty configured list allows nobody |
+| `SHELL_CACHE_DIR` | `/var/lib/air-gotcha/shell-apks` |
+| `SHELL_CACHE_MAX_BYTES` | `2147483648` |
+| `SHELL_MAX_APK_BYTES` | `268435456` |
+| `SHELL_ISSUE_LIMIT_PER_HOUR` | `6` |
+| `SHELL_SERVE_LIMIT_PER_HOUR` | `20`; retries count |
+| `AUTH_MANAGER_REDIS_URL` | existing auth Redis connection; do not use gateway Redis implicitly |
 
-## Caching, limits, logging
-
-- **Cache steps 1 and 2** (release metadata and checksum) for about 10
-  minutes. They are the same for every user.
-- **Do not cache step 3.** The signed link is short-lived; request a fresh
-  one per call.
-- **Rate limit** per user. A handful of calls per hour is plenty: Gotcha
-  calls once per install or update.
-- **Log** the user id and version on success. Do not log `download_url`:
-  anyone holding it can download the file until it expires.
+A fine-grained PAT or GitHub App installation token must be read-only and
+repo-scoped. Never return or log it. Rate counters use
+`shell:rate:v1:issue:<user_id>` and `shell:rate:v1:serve:<user_id>` with atomic
+increment/first-write expiry, TTL 3,600; Redis failure returns 503 in all modes.
+Log user id, version, event and status only. Never log the download token,
+request/response body containing it, raw download path, GitHub token, signed
+origin URL, Authorization header, or exception text that contains URLs.
+This applies to access logs, CDN logs, traces and Android debug HTTP logs too.
 
 ## What Gotcha does with the answer
 
-Not backend work; here so the contract is clear.
-
-1. Downloads `download_url` straight away.
-2. Refuses the file unless its SHA-256 equals `sha256`.
-3. Refuses the file unless it is signed with Gotcha's own release key.
-4. Hands it to Android's installer, which asks the user to confirm.
-
-So a wrong or tampered file is refused on the phone. The endpoint's job is
-only to keep the file away from accounts without the plan.
-
-## Not yet known
-
-- **How long GitHub's signed link stays valid.** The documentation does not
-  say. The repository has no release yet, so it has not been measured. A few
-  minutes is enough for Gotcha; please note the `Location` URL's expiry
-  parameter once the first release exists.
+1. Use the same Samosa session as `/me` for issue and serve. Keep the token in
+   memory only; never use an external browser or a public download manager.
+2. Validate the relative path and same HTTPS origin. Download immediately
+   into private cache using a dedicated HTTP client without URL/body logging
+   or redirects. Retry from zero with the same token while valid; issue a
+   fresh token on 404. Handle 401 through existing refresh/sign-in handling.
+3. Reject size or SHA-256 mismatch. Reject wrong package, versionName,
+   downgrade versionCode or signing certificate. Trust Gotcha's release
+   signing identity, never a certificate returned by the endpoint.
+4. Hand the verified file to Android's user-confirmed installer. Clean up
+   partial files on cancellation, failure, or insufficient phone storage.
 
 ## Tests worth having
 
-- `pro` and `influencer` accounts get 200 with all four fields.
-- `free` and `premium` accounts get 403 `SHELL_NOT_IN_PLAN` with the
-  default setting.
-- Changing the setting to include `premium` lets a premium account through.
-- No session: 401. Banned account: 403 `ACCOUNT_BANNED`.
-- Token unset, GitHub 5xx, no release, asset missing: 503
-  `SHELL_RELEASE_UNAVAILABLE`.
-- The signed link never appears in logs.
+- Pro/influencer: issue 200 with all five fields; free/premium: 403
+  `SHELL_NOT_IN_PLAN`; configured premium: 200.
+- Missing session: 401; banned/deactivated: their existing 403 codes.
+- Invalid/expired/wrong-user token: 404; reuse before expiry: 200;
+  downgrade between issue and serve: 403.
+- HEAD/POST: 405; Range/If-Range: 416; exceeded limits: 429.
+- Disabled/unset token, Redis outage, missing release/assets, bad checksum,
+  disk full, upstream failure on miss: 503. Warm pinned cache + GitHub down: 200.
+- Direct GitHub 200 and internal redirect both produce bytes through AIR.
+- Concurrent fills produce one verified file; partial transfers never install.
+- Tokens, origin signed URLs and credentials never appear in any captured logs.
+
+## Not yet known
+
+OQ1: live public ingress for `/me` and `/v1/gotcha/shell/*`; source proves
+handler ownership, not the remotely managed Cloudflare configuration.
+OQ2: deployed Gotcha `SAMOSA_API_URL` (source default is a placeholder).
+OQ3: how the existing client runtime tier gate is to be migrated under the
+accepted download-only decision. These do not justify adding a runtime licence.
+Exact verification and stop conditions are in the implementation plan.
