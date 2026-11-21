@@ -1,3 +1,6 @@
+> **Historical.** Written before the closed-source conversion of 2026-11-20.
+> Licensing and runtime questions below are settled; see `docs/licensing.md`.
+
 # Handoff: first signed release of Gotcha Shell
 
 Written 2026-11-13 by the Claude session working in `../Gotcha`, for the
@@ -120,10 +123,11 @@ check before binding all depend on the two certificates being identical.
 
 ## Questions to raise with the user
 
-- **The `LICENSE` file.** It is AGPL-3.0 today, which does not fit a
-  private app that will be sold. The user decides what replaces it; this
-  needs legal review, so raise it and do not pick a licence yourself.
-  Third-party notices under `app/src/main/assets/licenses/` stay.
+- **The `LICENSE` file.** Settled 2026-11-20: it is proprietary, and no GPL
+  binary ships in the APK (see `docs/licensing.md`). The three GPL/LGPL texts under
+  `app/src/main/assets/licenses/` were replaced by the Apache Commons Compress
+  licence and NOTICE, which are the only third-party terms that still travel in
+  the APK. The downloaded runtime carries its own notices.
 - **Rootfs source.** `RootfsInstaller.kt` downloads the Ubuntu base archive
   from `cdimage.ubuntu.com` and checks it against a SHA-256 pinned in the
   app. If Ubuntu replaces or removes that point release, new installs fail

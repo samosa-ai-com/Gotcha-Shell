@@ -27,20 +27,24 @@ repository needs a credential, and no GitHub token is put on a phone. So:
 - Gotcha hands that URL to the companion over Binder. The companion
   downloads the bytes, verifies the SHA-256 compiled into its own APK,
   installs them, and reports progress.
-- The companion never calls the backend and holds nothing but the URL for
-  the length of the download. The interface stays one-way.
+- Gotcha is the normal caller: it has the Samosa session. But **the companion
+  also asks this endpoint directly** when nothing was pushed, built with
+  `-PbackendBaseUrl=` (default `https://api.samosa-ai.com`). That request is
+  unauthenticated, so the endpoint must either serve it or refuse it with a
+  4xx the companion can report — it must not hang. The companion holds no
+  token either way; the interface stays one-way.
 
 ```
-Gotcha ──Bearer session──► AIR  GET /v1/gotcha/shell/runtime
+Gotcha ──Bearer session──► AIR  GET /gotcha/shell/runtime/latest
                             │  tier check, then read-only GitHub token
                             ▼
                           GitHub private release asset
                             │
-AIR ◄───────────────────────┘  { version, sha256, size_bytes, download_url, … }
+AIR ◄───────────────────────┘  { version, url, sha256 }
  │
  └──► Gotcha ──Binder: installRuntime(source, callback)──► Gotcha Shell
                                                              │
-                          HTTPS GET download_url (no auth) ──►│
+                          HTTPS GET url (no auth) ───────────►│
                                                              ▼
                                               sha256 == pin in APK, install,
                                               progress in notification
@@ -53,7 +57,7 @@ repository, not the software.
 
 ## Request
 
-`GET /v1/gotcha/shell/runtime`
+`GET /gotcha/shell/runtime/latest`
 
 - **Auth:** the same session dependency as
   `GET /v1/gotcha/shell/release` (`dependencies.get_current_user`). Missing,
@@ -75,20 +79,28 @@ repository, not the software.
 ```json
 {
   "version": "5.1.107.91-1",
-  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "size_bytes": 412345,
-  "download_url": "https://<samosa-origin>/v1/gotcha/shell/runtime/<opaque-token>",
-  "expires_in_seconds": 900
+  "url": "https://<samosa-origin>/gotcha/shell/runtime/<opaque-token>",
+  "sha256": "d68b054711b30eda10fa232de4597838a8a790a3274e1008b9af21bba6da459e"
 }
 ```
+
+**Exactly these three keys, every value a JSON string.** The companion's parser
+rejects a number where a string is expected, an unknown shape, a duplicate key
+and a trailing comma. Extra keys are ignored, so you may add fields for
+debugging, but these three must be present and string-typed. There is no
+`download_url` and no `size_bytes`: the field is `url`, and the size limit is
+the client's own.
 
 | Field | Meaning |
 |---|---|
 | `version` | `<proot version>-<bundle revision>`, the tag of the release the bytes come from; for example `5.1.107.91-1` |
-| `sha256` | SHA-256 of the exact archive, 64 lowercase hex characters. **It must equal the pin compiled into the companion APK, or the companion refuses the download.** |
-| `size_bytes` | positive; the companion refuses a body larger than its own cap |
-| `download_url` | absolute `https://` URL that returns the bytes with no credential and expires |
-| `expires_in_seconds` | how long the URL stays valid; 900 is the suggested default |
+| `sha256` | SHA-256 of the exact archive, 64 lowercase hex characters. **It must equal `Proot.PINNED_SHA256`, compiled into the companion APK, or the companion refuses the download before fetching a byte.** A different value is an error, never an upgrade. |
+| `url` | absolute `https://` URL that returns the bytes with no credential and expires |
+| `size_bytes` | **not sent.** The companion caps the body itself (4 MB). |
+
+There is no `expires_in_seconds`: the companion expires a pushed URL after ten
+minutes on its own, and a failed download drops it so the next attempt asks
+again.
 
 **The temporary URL.** Two shapes are acceptable to the client:
 
@@ -106,7 +118,7 @@ with the archive bytes. The client requires `https` and sends no credentials.
 
 ## Serve endpoint
 
-`GET /v1/gotcha/shell/runtime/{token}` (shape 1 above)
+`GET /gotcha/shell/runtime/{token}` (shape 1 above)
 
 - 200 with the archive, `Content-Type: application/gzip`, exact
   `Content-Length`, `Content-Disposition: attachment; filename="gotcha-proot-<version>-arm64-v8a.tar.gz"`,

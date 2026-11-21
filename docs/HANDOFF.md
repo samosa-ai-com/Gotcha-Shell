@@ -1,3 +1,7 @@
+> **Historical.** This handoff predates the closed-source conversion of
+> 2026-11-20. Where it disagrees with `docs/licensing.md` or `CHANGELOG.md` on
+> licensing or the runtime, those are correct.
+
 # Handoff: start of Gotcha Shell (Phase 0 spike)
 
 Written 2026-11-11 by the Claude session working in `../Gotcha`, for the
@@ -27,7 +31,9 @@ per-call certificate check, not by hiding the app.
   `ACCESS_NETWORK_STATE` (DNS) and what a foreground service needs.
 - The pty stays inside this app; clients get one end of a socket pair.
 - This repository owns the AIDL files. Gotcha will carry a copy.
-- Licence: AGPL-3.0 (already in `LICENSE`), same family as Gotcha.
+- Licence: proprietary, superseded 2026-11-20. This document said AGPL-3.0;
+  the companion is now closed-source and no GPL binary ships in it. See
+  `docs/licensing.md`.
 
 Open decisions are listed at the end of `docs/plan.md`. None of them block
 the spike.

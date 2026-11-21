@@ -32,15 +32,15 @@ current plan does not cap. None of them is a reason to stop the change; F1
 and F2 should be settled before the first build that downloads the runtime is
 handed to a tester.
 
-| # | Finding | Severity | Owner |
-|---|---|---|---|
-| F1 | A backend-supplied SHA-256 must never replace the compiled pin; "pin rotation" as worded in step 6.6 would hand code execution to the backend | high if implemented as written | design, code worker |
-| F2 | No cap on downloaded size or on decompressed size; a small archive can fill storage | medium | code worker |
-| F3 | The planned `REQUIRED` list names `proot` and `loader` only; a bundle without `libtalloc.so` / `libandroid-shmem.so` installs "ready" and fails at the first spawn | medium | code worker |
-| F4 | `if (proot.isReady) return` means a pin rotation that keeps the version string keeps the old bytes | low | code worker |
-| F5 | Only per-read timeouts; a trickling origin can hold the foreground service and the download indefinitely | low | code worker |
+| # | Finding | Severity | Owner | Status |
+|---|---|---|---|---|
+| F1 | A backend-supplied SHA-256 must never replace the compiled pin; "pin rotation" as worded in step 6.6 would hand code execution to the backend | high if implemented as written | design, code worker | **Fixed**: `Proot.PINNED_SHA256` is compiled in and enforced before any fetch |
+| F2 | No cap on downloaded size or on decompressed size; a small archive can fill storage | medium | code worker | **Already fixed in the code**: archive capped at 4 MB, expanded at 16 MB, 64 entries (`ProotInstaller`) |
+| F3 | The planned `REQUIRED` list names `proot` and `loader` only; a bundle without `libtalloc.so` / `libandroid-shmem.so` installs "ready" and fails at the first spawn | medium | code worker | **Fixed**: all four names required |
+| F4 | `if (proot.isReady) return` means a pin rotation that keeps the version string keeps the old bytes | low | code worker | **Fixed**: reinstalls unless the marker equals the pinned version |
+| F5 | Only per-read timeouts; a trickling origin can hold the foreground service and the download indefinitely | low | code worker | **Fixed**: `Download.Watchdog` bounds the whole transfer at five minutes |
 | F6 | Nothing re-hashes the installed runtime before `execve` | residual, accept | decision |
-| F7 | A `-PbundleProot=true` debug build keeps GPL bytes in the APK and pins the public Android debug certificate | process | release |
+| F7 | A `-PbundleProot=true` debug build keeps GPL bytes in the APK and pins the public Android debug certificate | process | release | **Mitigated**: the combination with any release task is refused, and `checkReleaseApkLicences` guards the artefact |
 
 ## What changes, and what is actually at risk
 
@@ -305,6 +305,8 @@ running the product rather than by reading it.
 | The guest is the rootfs, not the host | **Confirmed.** `PRETTY_NAME="Ubuntu 24.04.5 LTS"`, `VERSION_CODENAME=noble` |
 | The fake-root extension works | **Confirmed.** `uid=0(root) gid=0(root)` |
 | Volume binds resolve | **Confirmed.** `/bin`, `/dev`, `/etc` readable inside the guest |
+| **The compiled pin refuses a bundle it does not expect** | **Confirmed.** A build whose `PINNED_SHA256` differed from the one the endpoint offered failed with `IllegalArgumentException: The runtime offered is not the one this build installs`, and no runtime was installed. This is F1 closed, tested against a real endpoint |
+| **All four required files install** | **Confirmed.** `proot`, `loader`, `libtalloc.so`, `libandroid-shmem.so`, plus `licenses/` and `SOURCE.txt` |
 
 Still open after this run:
 

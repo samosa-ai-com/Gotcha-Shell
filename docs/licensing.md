@@ -5,21 +5,23 @@ Decided 2026-11-20. This supersedes the "Licences" bullet in the
 
 ## Where this stands
 
-The decision is recorded before the code moves, because the conversion takes
-several phases. Until phase 5 of
-[implementation-plan-closed-source.md](implementation-plan-closed-source.md)
-ships:
+Implemented and verified on a real arm64 phone on 2026-11-20; the results are in
+[security-audit.md](security-audit.md#verification-on-a-real-device).
 
-- The root `LICENSE` is proprietary from today. It is no longer AGPL-3.0.
-- The app still bundles PRoot, its loader, talloc and libandroid-shmem. An
-  APK handed to anyone today therefore still distributes GPL and LGPL
-  binaries, and the source obligation below still applies to that APK.
-- `app/src/main/assets/licenses/` still holds the three texts for those
-  libraries (`proot-GPL-2.0.txt`, `talloc-LGPL-3.0-or-later.txt`,
-  `libandroid-shmem-BSD-3-Clause.txt`). They move into the runtime bundle in
-  step 2.1 and are removed from the APK in step 1.5, in that order. The
-  Apache Commons Compress licence and `NOTICE` are not in the APK yet and
-  must be added when the asset change lands.
+- The root `LICENSE` is proprietary. It is no longer AGPL-3.0.
+- No PRoot, talloc or libandroid-shmem bytes are in the APK. A release build
+  that contains them fails `checkReleaseApkLicences`, and CI checks the
+  published artefact again. The release APK carries exactly one native library:
+  our own `libshellspawn.so`.
+- The downloaded runtime is verified against `Proot.PINNED_SHA256`, compiled
+  into the signed APK. Nothing a server says can change which bytes are run.
+- `app/src/main/assets/licenses/` holds only what ships: the Apache Commons
+  Compress licence and `NOTICE`, and the Mobile-Harness MIT notice for the
+  spawn helper adapted from it. The three texts for the downloaded libraries
+  are in the runtime bundle instead, next to the binaries they cover.
+- Still open before release: the distribution repository is private, so a build
+  that downloads the bundle must not leave the organisation until it is public
+  (a GPL source offer behind a private repository is not an offer).
 
 ## The rule
 

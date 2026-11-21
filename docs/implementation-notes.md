@@ -1,5 +1,12 @@
 # Implementation notes: phases 3–5 of the closed-source conversion
 
+> **Updated 2026-11-20, after the completeness review.** The findings in
+> [completeness-review.md](completeness-review.md) were worked through and the
+> notes below describe the code as it now stands, not as it was first written.
+> Interface version is 6, there are 95 unit tests, and the runtime checksum is
+> the compiled-in pin. The history of the original implementation is kept at
+> the end under "Original notes".
+
 Written 2026-11-20 by the worker that implemented runtime code, wiring and
 build surgery. The plan is
 [implementation-plan-closed-source.md](implementation-plan-closed-source.md);
@@ -183,3 +190,47 @@ string "CMake 3.22.1" and only CMake 4.x is installed, so verification used a
 gitignored `local.properties` plus an untracked `.tooling/cmake/bin/cmake`
 shim that reports `3.22.1` to `--version` and delegates to the real binary.
 Both were removed after the runs. Nothing in the repository depends on them.
+
+## Changes made after the completeness review
+
+Review: [completeness-review.md](completeness-review.md). Each item below is in
+the committed tree.
+
+**F1 — the pin is now real.** `Proot.PINNED_VERSION` and `Proot.PINNED_SHA256`
+are compiled into the signed APK. `ProotInstaller` refuses a resolved bundle
+whose checksum or version differs, *before* fetching any bytes, and checks the
+downloaded digest against the same constant. A backend answer or a pushed URL
+now chooses only where the bytes come from. `ProotInstaller` takes both values
+as constructor parameters so tests can serve a synthetic bundle without
+weakening the shipped constant.
+
+**F3 — the required list is complete.** `Proot.REQUIRED` is `proot`, `loader`,
+`libtalloc.so`, `libandroid-shmem.so`. A bundle missing a library PRoot needs at
+spawn now fails the install instead of installing "ready".
+
+**F4 — a raised pin takes effect.** `install` returns early only when the
+installed marker equals the pinned version, so an install made by an older build
+is replaced rather than kept forever.
+
+**Pushed URLs expire.** `PushedRuntimeSource` holds a pushed answer for ten
+minutes and drops it when a download fails, so a dead signed URL is not retried
+indefinitely.
+
+**`exportFile` installs the runtime first**, like every other data path.
+
+**`ShellInfo.runtimeInstalling`** (interface 6) lets Gotcha show progress
+without polling a command.
+
+**The download is bounded.** `Download.Watchdog` bounds a whole transfer at
+five minutes; the per-read timeout alone could not catch a server that trickles
+bytes.
+
+**Loopback HTTP is debug-only.** `Download.requireSecure` allows plain HTTP only
+for loopback *and* only in a debug build.
+
+**Compliance and release hygiene.** Version 5 / 0.2.0, a CHANGELOG section, a
+README with a licence section, the three obsolete GPL/LGPL notices removed from
+the APK (they travel with the bundle), and Apache Commons Compress's licence and
+NOTICE added — that library is bundled and Apache-2.0 requires the notice.
+
+## Original notes
