@@ -116,14 +116,17 @@ downloaded on first use, so **most calls may now perform a network install**.
 - `installRuntime(IInstallCallback)` (version 4) installs it up front and
   reports `download-runtime`, `verify-runtime` and `install-runtime`. It is
   optional: `run`, `job`, `openSession`, `import`, `export` and `repair` all
-  install the runtime first if it is missing. A caller that only wants to show
-  progress should call it before the first command.
+  install the runtime first if it is missing. **Call `offerRuntime` first:**
+  the runtime route is tier-gated, so the companion's own fallback answers 401
+  and a call that arrives before a source has been pushed fails with
+  "Could not install the Linux runtime".
 - `offerRuntime(version, url, sha256)` (version 5) lets Gotcha pass a signed
   URL it obtained with the user's session. The companion holds no credential
-  of its own and asks the backend directly only when nothing was pushed. It is
-  held in memory, expires after ten minutes, and is dropped when a download
-  fails, so a dead URL is not retried forever. A malformed answer throws
-  `IllegalStateException` at the call.
+  of its own; it asks the backend directly only when nothing was pushed, and
+  that call is anonymous, so a tier-gated route refuses it. The answer is held
+  in memory, expires after ten minutes, and is dropped when a download fails,
+  so a dead URL is not retried forever. Re-offer after the TTL. A malformed
+  answer throws `IllegalStateException` at the call.
 - `ShellInfo.runtimeReady` and `runtimeVersion` (version 4) and
   `runtimeInstalling` (version 6) let Gotcha show the state without polling a
   command.

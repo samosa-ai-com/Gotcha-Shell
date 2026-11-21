@@ -190,7 +190,16 @@ class BackendRuntimeSource(
         }
         try {
             val code = connection.responseCode
-            check(code == HttpURLConnection.HTTP_OK) { "Runtime lookup failed: HTTP $code" }
+            // 401 is the expected answer here, not a fault: the runtime route is
+            // tier-gated and this request is anonymous. Say what to do instead
+            // of surfacing a bare status, because Gotcha is the intended issuer.
+            check(code == HttpURLConnection.HTTP_OK) {
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                    "The runtime must be provided by Gotcha for this account"
+                } else {
+                    "Runtime lookup failed: HTTP $code"
+                }
+            }
             // A redirect that ends on plain HTTP would expose the answer (and,
             // if one is ever supplied, the credential) in the clear.
             Download.requireSecure(connection.url.toString())

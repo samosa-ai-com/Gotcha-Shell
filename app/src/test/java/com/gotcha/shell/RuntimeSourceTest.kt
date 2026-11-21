@@ -82,6 +82,16 @@ class RuntimeSourceTest {
         assertTrue(error!!.message!!.contains("HTTP 302"))
     }
 
+    @Test fun `explains a 401 as needing Gotcha, not as a bare status`() {
+        // The expected answer now that the runtime route is tier-gated and this
+        // request is anonymous. The message must say what to do.
+        status = 401
+        answer = json()
+        val error = runCatching { RuntimeSource.backend(baseUrl()).resolve() }.exceptionOrNull()
+        assertTrue(error!!.message!!.contains("provided by Gotcha"))
+        assertTrue(error is IllegalStateException)
+    }
+
     @Test fun `refuses an answer without a field`() {
         answer = """{"version":"5.1.107.91-1","url":"https://example.com/b.tar.gz"}"""
         val error = runCatching { RuntimeSource.backend(baseUrl()).resolve() }.exceptionOrNull()
