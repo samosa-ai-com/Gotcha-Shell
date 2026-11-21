@@ -200,6 +200,9 @@ class ProotInstallerTest {
         )
         val error = runCatching { installer.install { _, _, _ -> } }.exceptionOrNull()
         assertTrue(error!!.message!!.contains("not the one this build installs"))
+        // ShellService turns IllegalStateException into an error message; any
+        // other type escapes the Binder thread uncaught.
+        assertTrue("got ${error::class.simpleName}", error is IllegalStateException)
         assertFalse(Proot(files).isReady)
     }
 
@@ -215,6 +218,7 @@ class ProotInstallerTest {
         )
         val error = runCatching { installer.install { _, _, _ -> } }.exceptionOrNull()
         assertTrue(error!!.message!!.contains("not 5.1.107.91-1"))
+        assertTrue("got ${error::class.simpleName}", error is IllegalStateException)
         assertFalse(Proot(files).isReady)
     }
 

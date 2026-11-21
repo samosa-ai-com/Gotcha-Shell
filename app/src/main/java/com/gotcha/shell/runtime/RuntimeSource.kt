@@ -145,11 +145,17 @@ class PushedRuntimeSource(
     val hasPushed: Boolean
         @Synchronized get() = pushed != null && clock() < expiresAt
 
-    @Synchronized
     override fun resolve(): RuntimeBundle {
-        val current = pushed
-        return if (current != null && clock() < expiresAt) current else fallback.resolve()
+        // The pushed answer is read under the lock; the fallback's network call
+        // is made without it. Holding the monitor across a connect/read
+        // timeout would block Gotcha's offerRuntime() for up to 30 seconds.
+        val current = currentPushed()
+        return current ?: fallback.resolve()
     }
+
+    @Synchronized
+    private fun currentPushed(): RuntimeBundle? =
+        pushed?.takeIf { clock() < expiresAt }
 
     private companion object {
         /**

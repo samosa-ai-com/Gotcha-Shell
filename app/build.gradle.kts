@@ -41,10 +41,19 @@ val backendBaseUrl = (project.findProperty("backendBaseUrl") as String?
 // release build may not, so refuse the combination outright rather than
 // trust a reviewer to notice it.
 if (bundleProot) {
-    val releaseTasks = gradle.startParameter.taskNames.filter { it.contains("elease") }
-    check(releaseTasks.isEmpty()) {
-        "bundleProot=true cannot be combined with a release task (${releaseTasks.joinToString()}). " +
-            "PRoot is GPL-2.0 and must never ship in a released APK; see docs/licensing.md."
+    // Match on the requested tasks, not just names containing "elease": a
+    // composite task such as `assemble` or `build` also builds the release
+    // variant, and a name filter would let it through.
+    val tasks = gradle.startParameter.taskNames.ifEmpty { listOf("assemble") }
+    val releaseRequested = tasks.any { name ->
+        val leaf = name.substringAfterLast(':')
+        leaf in setOf("assemble", "build", "package", "install", "bundle") ||
+            leaf.contains("elease", ignoreCase = true)
+    }
+    check(!releaseRequested) {
+        "bundleProot=true cannot be combined with a task that builds the release variant " +
+            "(${tasks.joinToString()}). PRoot is GPL-2.0 and must never ship in a released APK; " +
+            "see docs/licensing.md."
     }
 }
 
