@@ -70,7 +70,7 @@ class Proot(private val filesDir: File, bundledDir: File? = null) {
          * to different bytes is not a pin.
          */
         const val PINNED_VERSION = "5.1.107.91-1"
-        const val PINNED_SHA256 = "d68b054711b30eda10fa232de4597838a8a790a3274e1008b9af21bba6da459e"
+        const val PINNED_SHA256 = "dbce4c6d1249a30d80b2ba3be6a650e3f16c2630e480e6a33433aa415435ae36"
 
         /** The four names the bundle must contain, and which are made executable. */
         val REQUIRED = listOf("proot", "loader", "libtalloc.so", "libandroid-shmem.so")

@@ -1,3 +1,19 @@
+## Unreleased (versionCode 6)
+
+### Changed
+- Runtime pin raised to the bundle now published at
+  `samosa-ai-com/gotcha-proot-dist` tag `5.1.107.91-1`:
+  `PINNED_SHA256 = dbce4c6d1249a30d80b2ba3be6a650e3f16c2630e480e6a33433aa415435ae36`.
+  The digest is compiled in, so a runtime bundle must always have a matching
+  companion APK; a mismatch refuses every install rather than running bytes the
+  APK did not name.
+
+### Note for deployment
+This build is the one that must ship alongside the hub's
+`SHELL_RUNTIME_SHA256`. If the published bundle is rebuilt, this constant has to
+change with it and the APK rebuilt — see
+`AIR-Gotcha/docs/operations/gotcha-shell-deployment.md`.
+
 # Changelog
 
 ## 0.2.0 (versionCode 5) - 2026-11-20, Binder interface version 6
