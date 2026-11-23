@@ -273,7 +273,7 @@ granted except under a separate written agreement with Samosa AI. Possession
 of a copy of this software, or of a build of it, does not grant any such
 licence.
 
-The compiled application is made available to subscribers of Samosa AI Pro
+The compiled application is made available to subscribers of Samosa Pro
 under the terms accepted in the Gotcha application.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
