@@ -20,12 +20,13 @@ Two kinds of third-party code are involved, and they are treated differently:
   the Kotlin standard library (Apache-2.0), and Apache Commons Compress
   (Apache-2.0). Their notices are in
   [app/src/main/assets/licenses](app/src/main/assets/licenses).
-- **Not bundled, downloaded at first use, and executed as a separate process**:
+- **Bundled in the APK, built from source, and executed as a separate process**:
   PRoot (GPL-2.0-only), its loader, talloc (LGPL-3.0-or-later) and
-  libandroid-shmem (BSD-3-Clause). Shipping those bytes would oblige us to hand
-  over the source of what we sell, so they are fetched from a separate
-  distribution repository which is itself their corresponding source. Their
-  licence texts are installed alongside them.
+  libandroid-shmem (BSD-3-Clause). They are compiled from the submodules at
+  the commits listed in
+  [app/src/main/assets/licenses/proot-SOURCE.txt](app/src/main/assets/licenses/proot-SOURCE.txt),
+  which is their corresponding source. Their licence texts travel in the APK
+  alongside them.
 
 The rule that keeps this true: **never link or embed PRoot; always exec it as a
 separate program** ([docs/licensing.md](docs/licensing.md)).
@@ -38,5 +39,5 @@ separate program** ([docs/licensing.md](docs/licensing.md)).
 ./gradlew detekt lintDebug
 ```
 
-The release build refuses to produce an APK containing PRoot; see
-`checkReleaseApkLicences` in [app/build.gradle.kts](app/build.gradle.kts).
+The release build must contain PRoot, its libraries and their licence
+texts; see `checkReleaseApkLicences` in [app/build.gradle.kts](app/build.gradle.kts).

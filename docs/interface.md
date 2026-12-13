@@ -33,8 +33,8 @@ means the companion process died; jobs and sessions are then gone.
 | `openSessionHandle` | Version 3. Like `openSession`, and returns a `SessionHandle` (`sessionId`, `socket`). At most 4 open sessions in total, `openSession` ones included; the next open throws `IllegalStateException("Too many sessions (limit 4)")`. Gotcha matches on the "Too many sessions" prefix. A session that ends (`exit` in the shell, the socket closed, `closeSession`) frees its slot at once. |
 | `resizeSession` | Version 3. Sets the pty's window size (rows and columns clamped to 1..1000, here and in the open calls); the shell gets SIGWINCH. Returns false when the id is unknown or the session ended. Resize is a Binder call, not a control message on the socket, because the socket carries raw terminal bytes that a program in the shell could also produce. |
 | `closeSession` | Version 3. Hangs up the session (SIGHUP to its process group, then the socket is shut down). Returns false when the id is unknown; calling it again after a close returns false. |
-| `installRuntime` | Version 4. Downloads, verifies and installs the Linux runtime (PRoot). Blocks; progress phases: `download-runtime`, `verify-runtime`, `install-runtime`. Returns null on success, an error message on failure, and null at once when it is already installed. Optional: every call that needs the runtime installs it first. |
-| `offerRuntime` | Version 5. `(version, url, sha256)`. Records a signed URL Gotcha obtained with the user's session, since the companion holds no credential. Throws `IllegalStateException` if the answer is malformed, or if its checksum is not the one compiled into this build. Held for 10 minutes; dropped when a download fails. |
+| `installRuntime` | Version 4. The runtime ships in the APK, so this returns null at once when it is present, or an error message when the APK is broken. Never reports progress; the callback is unused. Kept because older callers probe with it. |
+| `offerRuntime` | Version 5. A no-op since the build that put PRoot in the APK: accepts and ignores `(version, url, sha256)`. Released Gotcha versions still call it, so the method stays. |
 | `install` | Blocking, a minute or so. Progress phases: `download`, `verify`, `extract`, `configure`. Returns null on success or an error message. Replaces an existing rootfs and kills running jobs and sessions. |
 | `repair` | Rewrites the companion's files in the rootfs, then `dpkg --configure -a && apt-get -f install -y`. Use it after the companion was killed during a package install. |
 | `reset` | Kills jobs and sessions and deletes the rootfs. Refused while installing. |
@@ -109,35 +109,23 @@ so a run of short commands does not make the notification flicker.
 
 ## The Linux runtime (interface 4 to 6)
 
-PRoot is not in the APK: it is GPL-2.0 and distributing its bytes would oblige
-us to hand over the source of what we sell (see `licensing.md`). It is
-downloaded on first use, so **most calls may now perform a network install**.
+PRoot is in the APK: it is GPL-2.0, built from source (with talloc and
+libandroid-shmem) and run as a separate program (see `licensing.md` and
+`app/src/main/assets/licenses/proot-SOURCE.txt`). Nothing is downloaded,
+so **no call performs a network install for the runtime**.
 
-- `installRuntime(IInstallCallback)` (version 4) installs it up front and
-  reports `download-runtime`, `verify-runtime` and `install-runtime`. It is
-  optional: `run`, `job`, `openSession`, `import`, `export` and `repair` all
-  install the runtime first if it is missing. **Call `offerRuntime` first:**
-  the runtime route is tier-gated, so the companion's own fallback answers 401
-  and a call that arrives before a source has been pushed fails with
-  "Could not install the Linux runtime".
-- `offerRuntime(version, url, sha256)` (version 5) lets Gotcha pass a signed
-  URL it obtained with the user's session. The companion holds no credential
-  of its own; it asks the backend directly only when nothing was pushed, and
-  that call is anonymous, so a tier-gated route refuses it. The answer is held
-  in memory, expires after ten minutes, and is dropped when a download fails,
-  so a dead URL is not retried forever. Re-offer after the TTL. A malformed
-  answer throws `IllegalStateException` at the call.
-- `ShellInfo.runtimeReady` and `runtimeVersion` (version 4) and
-  `runtimeInstalling` (version 6) let Gotcha show the state without polling a
-  command.
+- `installRuntime(IInstallCallback)` (version 4) returns null at once when
+  the runtime is present, which it always is in an intact APK. It never
+  calls the callback. It exists only so older callers can probe for the
+  runtime the way they used to.
+- `offerRuntime(version, url, sha256)` (version 5) does nothing. Released
+  Gotcha versions still call it before the first command that needs the
+  runtime; the method stays because interface methods are positional.
+- `ShellInfo.runtimeReady` and `runtimeVersion` (version 4) report the
+  bundled copy (`runtimeVersion` is the PRoot release the build compiles,
+  for example "5.1.107.91"); `runtimeInstalling` (version 6) is always
+  false.
 
-**The checksum is not negotiable.** Whatever supplies the URL must also supply
-a SHA-256 equal to `Proot.PINNED_SHA256`, compiled into the signed APK. A
-different one is refused before any bytes are fetched. A URL chooses where the
-bundle comes from; it never chooses which bundle it is. Raising the pinned
-version means shipping a new APK.
-
-Errors. A call that needs the runtime and cannot install it throws
-`IllegalStateException("Could not install the Linux runtime: ...")`. This
-includes being offline on a fresh install: there is deliberately no bundled
-fallback.
+Errors. A call that needs the runtime when the APK is broken throws
+`IllegalStateException("The Linux runtime is missing from this APK; ...")`.
+This cannot happen in an intact install: it means the APK itself is damaged.
