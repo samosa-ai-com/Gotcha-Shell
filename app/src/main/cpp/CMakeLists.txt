@@ -21,6 +21,13 @@ set(PROOT_ROOT "${PROJECT_ROOT}/third_party/proot/src")
 set(SHM_ROOT "${PROJECT_ROOT}/third_party/libandroid-shmem")
 set(TALLOC_ROOT "${PROJECT_ROOT}/third_party/talloc")
 
+# Reproducible builds (F-Droid ships our signed APK only if its own build of
+# the same commit is byte-identical): keep the checkout's absolute path out
+# of the binaries. Without this it ends up in __FILE__ strings and debug info,
+# and through those in the build IDs, so two checkouts never match.
+get_filename_component(GOTCHA_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+add_compile_options("-ffile-prefix-map=${GOTCHA_REPO_ROOT}=.")
+
 add_library(shellspawn SHARED shell_spawn.c)
 # 16 KB-aligned LOAD segments, for phones with a 16 KB page size.
 target_link_options(shellspawn PRIVATE "-Wl,-z,max-page-size=16384")
