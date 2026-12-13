@@ -16,13 +16,13 @@ parcelable ShellInfo {
 
     // Added in interface version 4.
 
-    /** True when the Linux runtime (PRoot, downloaded separately) is installed. */
+    /** True when the Linux runtime (PRoot, built into the APK) is present. Always true. */
     boolean runtimeReady;
-    /** For example "5.1.107.91-1"; null when the runtime is not installed. */
+    /** For example "5.1.107.91"; the PRoot release built into this APK. */
     @nullable String runtimeVersion;
 
     // Added in interface version 6.
 
-    /** True while the runtime is being downloaded or unpacked. */
+    /** True while the runtime is being installed. Always false: nothing downloads it any more. */
     boolean runtimeInstalling;
 }
