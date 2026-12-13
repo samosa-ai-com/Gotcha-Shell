@@ -1,0 +1,12 @@
+<p>Gotcha Shell gives the <a href="https://f-droid.org/packages/com.gotcha/">Gotcha</a> assistant a full Linux system: Ubuntu, running under PRoot, in an app of its own.</p>
+
+<p>With it, Gotcha can install packages with apt, run scripts and compilers, and use git, Python and the rest of the usual Linux tools, from chat or from Gotcha's terminal.</p>
+
+<ul>
+<li>Its own Android user ID: the Linux system cannot read Gotcha's data, and Gotcha's data is not in it.</li>
+<li>Only Gotcha can use it: the service answers only apps signed with Gotcha's key.</li>
+<li>No root needed. PRoot is built into the app from source; the Ubuntu base image is downloaded from Ubuntu's own server on first use.</li>
+<li>No launcher icon: you set it up and manage it from Gotcha's settings (Settings ▸ Shell).</li>
+</ul>
+
+<p>The Linux shell is part of Samosa Pro, a paid Samosa AI plan, and Gotcha checks the plan before it uses Gotcha Shell.</p>
