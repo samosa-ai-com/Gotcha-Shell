@@ -77,5 +77,20 @@ These were run on a computer and passed:
   Both were checked by reading the code. Only a phone can show it end to end.
 - Both release APKs build reproducibly from two different checkout paths.
 
-The four cases and the update need a phone, a Pro account and the real
-backend, so they are still to do.
+## Results on a phone (2026-12-13)
+
+One arm64 phone on Android 12 with a Pro account. It started with Gotcha
+2.0.1 and Shell 0.2.0, with a Linux system (Ubuntu 24.04.5, 565.9 MB)
+holding the user's own files and packages. Both apps were updated in place
+and never uninstalled.
+
+| Case | Result |
+|---|---|
+| Update over an existing Linux system | **Pass.** Installed Shell 0.3.0 (versionCode 6, release-signed) over 0.2.0. The Linux system was still installed, with the user's files in `/root` and the installed vim and perl. No Repair or reinstall was needed. The built-in PRoot also runs from `adb shell` (`--version` prints 5.1.107.91; `-0` gives fake root through `libprootloader.so`). |
+| 2. old Gotcha, new Shell | **Pass.** With Gotcha 2.0.1, the settings page shows the "Linux runtime" row as "Installed and verified." The terminal opens into the existing system. A chat command (`uname -m`, `ls /root`) exits 0 with the right output. Repair finishes without an error. |
+| 4. new Gotcha, new Shell | **Pass.** With Gotcha from `feat/fdroid-build` (GitHub build), there is no "Linux runtime" row. The terminal, a chat command and Repair work as in case 2. |
+| 1. old Gotcha, old Shell | Not run. Shell 0.2.0's runtime download needs a backend route that is not live, so this case could not work before the change either. |
+| 3. new Gotcha, old Shell | Not run. Once 0.3.0 is installed, a release Shell cannot be downgraded without an uninstall, which would delete the Linux system. Covered by Gotcha's unit tests. |
+
+Not checked: whether the old PRoot download was removed from `filesDir`. A
+release build cannot be inspected from adb, so this rests on `ProotTest`.
