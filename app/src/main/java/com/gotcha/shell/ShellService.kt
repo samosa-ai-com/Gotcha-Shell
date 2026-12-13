@@ -18,13 +18,10 @@ import com.gotcha.shell.runtime.CommandRunner
 import com.gotcha.shell.runtime.FileTransfer
 import com.gotcha.shell.runtime.JobManager
 import com.gotcha.shell.runtime.Proot
-import com.gotcha.shell.runtime.ProotInstaller
 import com.gotcha.shell.runtime.PtySession
-import com.gotcha.shell.runtime.PushedRuntimeSource
 import com.gotcha.shell.runtime.Rootfs
 import com.gotcha.shell.runtime.RootfsConfig
 import com.gotcha.shell.runtime.RootfsInstaller
-import com.gotcha.shell.runtime.RuntimeSource
 import com.gotcha.shell.runtime.SessionRegistry
 import com.gotcha.shell.runtime.ShellRuntime
 import com.gotcha.shell.runtime.WorkTracker
@@ -40,14 +37,6 @@ class ShellService : Service() {
     private lateinit var callerCheck: CallerCheck
     private lateinit var rootfs: Rootfs
     private lateinit var proot: Proot
-    /**
-     * Prefers a bundle Gotcha pushed over Binder, falling back to asking the
-     * backend directly. Gotcha has the Samosa session and this app does not
-     * (docs/air-backend-requirement.md).
-     */
-    private val runtimeSource =
-        PushedRuntimeSource(RuntimeSource.backend(BuildConfig.BACKEND_BASE_URL))
-    private lateinit var prootRuntime: ProotInstaller
     private lateinit var runtime: ShellRuntime
     private lateinit var runner: CommandRunner
     private lateinit var installer: RootfsInstaller
@@ -63,11 +52,18 @@ class ShellService : Service() {
         super.onCreate()
         callerCheck = CallerCheck(packageManager)
         rootfs = Rootfs(filesDir)
-        // A debug build made with -PbundleProot=true carries PRoot in the
-        // APK for offline work; a release build never does, so this is null
-        // and the runtime is the downloaded one (docs/licensing.md).
-        proot = Proot(filesDir, File(applicationInfo.nativeLibraryDir).takeIf { BuildConfig.BUNDLED_PROOT })
-        prootRuntime = ProotInstaller(proot, cacheDir, runtimeSource)
+        // PRoot ships in the APK, in the app's native library directory.
+        proot = Proot(filesDir, File(applicationInfo.nativeLibraryDir))
+        // Older builds downloaded PRoot into filesDir instead; remove that
+        // copy once, off the main thread. Best effort: it must never fail
+        // the start, and it touches only the old download paths.
+        Thread(
+            { runCatching { proot.removeDownloadedCopy() } },
+            "remove-downloaded-proot",
+        ).apply {
+            isDaemon = true
+            start()
+        }
         runtime = ShellRuntime(this, rootfs, proot)
         runner = CommandRunner(runtime)
         installer = RootfsInstaller(rootfs, cacheDir, runtime::dnsServers)
@@ -106,8 +102,8 @@ class ShellService : Service() {
                 sessionCount = sessions.count
                 maxSessions = sessions.max
                 runtimeVersion = proot.version
-                runtimeReady = runtimeVersion != null
-                runtimeInstalling = prootRuntime.isInstalling
+                runtimeReady = proot.isReady
+                runtimeInstalling = false
             }
         }
 
@@ -229,33 +225,23 @@ class ShellService : Service() {
 
         override fun installRuntime(callback: IInstallCallback?): String? {
             enforceCaller()
-            return work.around {
-                try {
-                    prootRuntime.install { phase, done, total ->
-                        onRuntimeProgress(phase, done, total)
-                        // A client that went away must not stop the install.
-                        try {
-                            callback?.onProgress(phase, done, total)
-                        } catch (_: RemoteException) {
-                            Unit
-                        }
-                    }
-                    null
-                } catch (e: IOException) {
-                    "Runtime install failed: ${e.message}"
-                } catch (e: IllegalStateException) {
-                    "Runtime install failed: ${e.message}"
-                } finally {
-                    restoreNotification()
-                }
+            // The runtime ships in the APK, so there is nothing to install.
+            // Kept because Gotcha calls it and interface methods are
+            // positional; a missing method would shift every call after it.
+            return if (proot.isReady) {
+                null
+            } else {
+                "The Linux runtime is missing from this APK; reinstall the app"
             }
         }
 
         override fun offerRuntime(version: String, url: String, sha256: String) {
             enforceCaller()
-            // RuntimeBundle validates HTTPS and the checksum's shape, so a bad
-            // answer fails here rather than at some later, odder failure.
-            runtimeSource.offer(version, url, sha256)
+            // No-op: PRoot ships in the APK, so there is nothing to offer.
+            // Released Gotcha versions still call this before the first
+            // command that needs the runtime, and the method must stay:
+            // interface methods are called by position, so removing one would
+            // shift every method after it.
         }
     }
 
@@ -292,52 +278,12 @@ class ShellService : Service() {
     }
 
     /**
-     * Makes sure the Linux runtime is there, fetching it if not. PRoot is not
-     * part of this APK (docs/licensing.md) and a client speaking interface
-     * version 3 or earlier does not know to ask for it, so every entry point
-     * that needs it installs it first. It is about 250 KB, so this is a short
-     * wait, not the rootfs download.
-     *
-     * It runs inside [WorkTracker.around] so the service is in the foreground
-     * and the download gets the progress notification even when the caller
-     * (startJob, openSession) has not begun its own unit of work yet.
+     * Makes sure the Linux runtime is there. It ships in the APK, so this is
+     * only a sanity check: a build without it is broken, and there is
+     * nothing to download any more.
      */
     private fun ensureRuntime() {
-        if (proot.isReady) return
-        try {
-            work.around { prootRuntime.install(::onRuntimeProgress) }
-        } catch (e: IOException) {
-            error("Could not install the Linux runtime: ${e.message}")
-        } catch (e: IllegalStateException) {
-            error("Could not install the Linux runtime: ${e.message}")
-        } finally {
-            restoreNotification()
-        }
-    }
-
-    /**
-     * Shows the runtime download in the ongoing notification. Only updates an
-     * existing foreground notification: without one there is nothing the user
-     * is waiting on, and a free-standing notification would outlive the work.
-     */
-    private fun onRuntimeProgress(phase: String, done: Long, total: Long) {
-        if (!foreground) return
-        val text = when (phase) {
-            ProotInstaller.PHASE_DOWNLOAD -> getString(R.string.notification_runtime_download)
-            ProotInstaller.PHASE_VERIFY -> getString(R.string.notification_runtime_verify)
-            ProotInstaller.PHASE_INSTALL -> getString(R.string.notification_runtime_install)
-            else -> return
-        }
-        val percent = if (total > 0) ((done * PROGRESS_MAX) / total).toInt().coerceIn(0, PROGRESS_MAX) else null
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(text, percent, busy = true))
-    }
-
-    /** Puts the notification back to its normal text after a runtime install. */
-    private fun restoreNotification() {
-        if (!foreground) return
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(getString(R.string.notification_running), null))
+        check(proot.isReady) { "The Linux runtime is missing from this APK; reinstall the app" }
     }
 
     private fun enterForeground() {
