@@ -1,5 +1,19 @@
 # Licensing boundary
 
+> **Out of date from 0.3.0 (versionCode 6): read this first.** PRoot, talloc
+> and libandroid-shmem are now built into the APK from the sources in
+> `third_party/` and run as a separate program; nothing is downloaded. The
+> rest of this page describes 0.2.0.
+>
+> That makes every 0.3.0 APK a distribution of GPL-2.0 and LGPL-3.0 code, so
+> whoever receives it must be able to get the corresponding source (this
+> repository's `third_party/` and the build that compiles it). While this
+> repository is private and Shell's own licence is proprietary, **do not
+> release 0.3.0 or give its APK to anyone outside the organisation**. Release
+> it together with the publication of this repository under AGPL-3.0
+> (Phase 5 of Gotcha's `docs/FDROID.md`), or after the owners settle the
+> licence another way.
+
 Decided 2026-11-20. This supersedes the "Licences" bullet in the
 "Distribution" section of [plan.md](plan.md).
 
