@@ -204,15 +204,9 @@ Decided 2026-11-13, changed 2026-11-14 and 2026-11-20.
   signed with another key cannot serve the official Gotcha.
 - **Gotcha installs it for Pro users.** This replaces the earlier decision
   that Gotcha never downloads the companion.
-  1. Each release is a signed APK attached to a release in this
-     repository.
-  2. The Samosa backend holds a read-only GitHub token for this repository.
-     The token never reaches a phone.
-  3. Gotcha asks the backend for the companion with the user's Samosa
-     session. The backend checks the tier and returns a temporary
-     download link, the version and the SHA-256.
-  4. Gotcha downloads the file, checks the SHA-256 and that the APK is
-     signed with Gotcha's own key, and hands it to Android's installer.
+  Each release is a signed APK attached to a release in this repository.
+  Gotcha downloads the Shell APK from the Samosa backend for Pro accounts,
+  verifies its SHA-256 and signing key, and hands it to Android's installer.
 - **One confirmation is unavoidable.** Android shows its install dialog on
   the first install, and before that a one-time "allow this app to install
   apps" switch. Updates prompt again: an update without a prompt needs the
@@ -242,7 +236,7 @@ risk is there, and its results shape the interface.
 | 0. Spike (about 1 week) | Companion with PRoot, a small rootfs, the bound service, and a test client signed with the same key | The spike questions below are answered on both test phones |
 | 1. Runtime | Rootfs install and repair, `run`, jobs, file transfer | `apt install python3 ffmpeg` and `python3 -c` work through the test client |
 | 2. Gotcha refactor | `ShellBackend` with Termux only; no behaviour change. Can overlap the end of phase 1 | Existing Termux tests pass unchanged |
-| 3. Integration | `CompanionShellBackend`, settings page, skills, untrusted-output handling; a signed private release of the companion | Termux tool tests pass against the companion |
+| 3. Integration | `CompanionShellBackend`, settings page, skills, untrusted-output handling; a signed release of the companion | Termux tool tests pass against the companion |
 | 4. Terminal screen | Interactive pty in Gotcha | vim and htop render; resize works; session survives rotation |
 | 5. Hardening | Caller-check audit, limits, crash recovery, docs | Security review and the tests below pass |
 | 6. Pro access | Refresh tokens in Gotcha; Pro check with the offline rule; companion without a launcher icon; Pro-only download and install from Gotcha | A Pro account installs and uses the shell from Gotcha; a free account is offered neither |

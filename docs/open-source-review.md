@@ -1,8 +1,17 @@
 # Before this repository goes public: the docs and what else to change
 
 A recommendation for the owners, for step A4 of "Making Gotcha Shell public"
-in Gotcha's `docs/FDROID.md`. Nothing listed here has been moved or deleted
-yet, except `implementation-plan-closed-source.md`, which A2 retires.
+in Gotcha's `docs/FDROID.md`. Applied on this branch: the history and
+backend-contract docs listed below as **Remove** or **Move** were removed
+(`air-backend-requirement.md`, `completeness-review.md`,
+`implementation-notes.md`, `pr-3-review.md`, `gotcha-changes.md`,
+`gotcha-handoff.md`, `HANDOFF.md`, `backend-download-spec.md`,
+`shell-download-plan.md`), `plan.md` was trimmed, and `security-audit.md`
+and `release-handoff.md` were replaced by the new `security.md` and
+`releasing.md`. Two of the removed docs (`backend-download-spec.md`,
+`shell-download-plan.md`) are backend specs: they should be copied into the
+backend repository (`AIR-Gotcha`) from git history by the owners, where
+their readers are.
 
 **Keep** means publish as it is. **Trim** means publish after the edits named.
 **Move** means take the doc out of this repository and keep it where its
