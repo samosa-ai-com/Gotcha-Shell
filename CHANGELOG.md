@@ -1,3 +1,5 @@
+# Changelog
+
 ## Unreleased (versionCode 6)
 
 ### Changed
@@ -12,8 +14,6 @@
   version stays 6.
 - Gotcha treats Shell versionCode 6 and later as carrying PRoot, so this must
   ship as versionCode 6 or later.
-
-# Changelog
 
 ## 0.2.0 (versionCode 5) - 2026-11-20, Binder interface version 6
 
