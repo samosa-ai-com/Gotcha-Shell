@@ -134,10 +134,8 @@ change settings and memory. So:
   Without it the spike's `apt install` was killed after about 7 minutes in
   the background, taking the whole companion process with it.
 - Licences: PRoot GPL-2.0, talloc LGPL-3.0, libandroid-shmem BSD-3. They are
-  not part of the app's own code and, after the conversion in
-  [implementation-plan-closed-source.md](implementation-plan-closed-source.md),
-  not in the APK: the runtime is downloaded and runs as a separate process.
-  See [licensing.md](licensing.md).
+  built from source into the APK and PRoot runs as a separate process, never
+  linked into the app's own code. See [licensing.md](licensing.md).
 
 ## Changes in Gotcha
 
@@ -198,12 +196,15 @@ as they are signed in to Samosa.
 
 Decided 2026-11-13, changed 2026-11-14 and 2026-11-20.
 
-- **The companion is private.** This repository stays private and the APK
-  is not published anywhere public: not in Gotcha's APK, not on a public
-  release page, not in `update.json`.
+- **The source is public; the APK reaches Pro users through Gotcha.** Changed
+  when the source was published: this repository is public under
+  AGPL-3.0. Gotcha still downloads and installs the APK only for Pro
+  accounts, and Gotcha's own tier check and the shared signing key are what
+  keep the shell a Pro feature. Anyone may build Shell from source; a build
+  signed with another key cannot serve the official Gotcha.
 - **Gotcha installs it for Pro users.** This replaces the earlier decision
   that Gotcha never downloads the companion.
-  1. Each release is a signed APK attached to a release in this private
+  1. Each release is a signed APK attached to a release in this
      repository.
   2. The Samosa backend holds a read-only GitHub token for this repository.
      The token never reaches a phone.
@@ -223,21 +224,13 @@ Decided 2026-11-13, changed 2026-11-14 and 2026-11-20.
 - **Secrecy is not the protection.** Anyone who has the APK can decompile
   it. What stops other apps using the service is the signature permission
   and the caller certificate check.
-- **Licences.** Changed 2026-11-20: no GPL or LGPL binary ships in the APK.
-  PRoot (GPL-2.0), talloc (LGPL-3.0) and libandroid-shmem (BSD-3) are
-  downloaded on first use from a separate repository that holds their
-  corresponding source, and run as a separate process. The companion's own
-  code is proprietary; the root `LICENSE` is no longer AGPL-3.0. The rule and
-  its reasons are in [licensing.md](licensing.md) and the conversion is in
-  [implementation-plan-closed-source.md](implementation-plan-closed-source.md).
-- **The Linux runtime is a second download.** About 250 KB, owned by the
-  companion and separate from the rootfs. `gotcha-proot-dist` is private
-  while the change is built and becomes public at release, so the Samosa
-  backend holds the read-only GitHub token and gives Gotcha a temporary
-  download URL; no token reaches a phone. The companion downloads it, checks
-  the SHA-256 compiled into its APK, and shows progress in its notification;
-  Gotcha mirrors that progress in Settings ▸ Linux shell. Contract:
-  [air-backend-requirement.md](air-backend-requirement.md).
+- **Licences.** The companion is AGPL-3.0-or-later, like Gotcha. PRoot
+  (GPL-2.0), talloc (LGPL-3.0) and libandroid-shmem (BSD-3) are built from
+  source into the APK (versionCode 6 and later) and PRoot runs as a separate
+  process; this repository is their corresponding source. The rules are in
+  [licensing.md](licensing.md). From 2026-11-20 until versionCode 6 the
+  companion was proprietary and downloaded PRoot on first use instead; that
+  arrangement is gone.
 
 ## Phases
 
@@ -321,11 +314,11 @@ risk is there, and its results shape the interface.
 3. ~~Keep the Termux backend?~~ Decided 2026-11-14: remove it, last, once
    the companion is ready.
 4. Rootfs downloaded on first use (about 60–100 MB), or also an offline
-   companion build with it bundled?
-   The Linux runtime (PRoot) cannot be bundled in any build that is given to
-   anyone, whatever is decided for the rootfs: see [licensing.md](licensing.md).
+   companion build with it bundled? (The Linux runtime, PRoot, is bundled
+   in every build from versionCode 6.)
 5. Should the shell get any shared-storage access at all (for example one
    folder outside `Gotcha/`), or stay file-descriptor only?
-6. ~~Licence for the companion's own code~~ Decided 2026-11-20: proprietary,
-   and the GPL parts are downloaded rather than shipped. See
+6. ~~Licence for the companion's own code~~ Decided: AGPL-3.0-or-later, like
+   Gotcha, with PRoot built in as a separate program. (From 2026-11-20 until
+   then it was proprietary, with PRoot downloaded.) See
    [licensing.md](licensing.md).
