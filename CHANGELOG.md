@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (versionCode 6)
+## 0.3.0 (versionCode 6) - unreleased, Binder interface version 6
 
 ### Changed
 - PRoot is built into the APK from source (with talloc and libandroid-shmem)
