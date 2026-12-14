@@ -2,7 +2,7 @@
 
 For whoever implements `CompanionShellBackend` in Gotcha. The AIDL files in
 `app/src/main/aidl/com/gotcha/shell/` are the contract; this page covers
-behaviour they do not spell out. Interface version: 2.
+behaviour they do not spell out. Interface version: 6.
 
 ## Binding
 
@@ -14,7 +14,7 @@ behaviour they do not spell out. Interface version: 2.
 - Every call throws `SecurityException` unless the caller is an allowed
   package with a pinned certificate (see `CallerCheck`).
 - On MIUI a bind started the stopped companion from both a foreground and a
-  background caller (see `spike-results.md`).
+  background caller.
 
 ## Errors
 
@@ -33,6 +33,8 @@ means the companion process died; jobs and sessions are then gone.
 | `openSessionHandle` | Version 3. Like `openSession`, and returns a `SessionHandle` (`sessionId`, `socket`). At most 4 open sessions in total, `openSession` ones included; the next open throws `IllegalStateException("Too many sessions (limit 4)")`. Gotcha matches on the "Too many sessions" prefix. A session that ends (`exit` in the shell, the socket closed, `closeSession`) frees its slot at once. |
 | `resizeSession` | Version 3. Sets the pty's window size (rows and columns clamped to 1..1000, here and in the open calls); the shell gets SIGWINCH. Returns false when the id is unknown or the session ended. Resize is a Binder call, not a control message on the socket, because the socket carries raw terminal bytes that a program in the shell could also produce. |
 | `closeSession` | Version 3. Hangs up the session (SIGHUP to its process group, then the socket is shut down). Returns false when the id is unknown; calling it again after a close returns false. |
+| `installRuntime` | Version 4. The runtime ships in the APK, so this returns null at once when it is present, or an error message when the APK is broken. Never reports progress; the callback is unused. Kept because older callers probe with it. |
+| `offerRuntime` | Version 5. A no-op since the build that put PRoot in the APK: accepts and ignores `(version, url, sha256)`. Released Gotcha versions still call it, so the method stays. |
 | `install` | Blocking, a minute or so. Progress phases: `download`, `verify`, `extract`, `configure`. Returns null on success or an error message. Replaces an existing rootfs and kills running jobs and sessions. |
 | `repair` | Rewrites the companion's files in the rootfs, then `dpkg --configure -a && apt-get -f install -y`. Use it after the companion was killed during a package install. |
 | `reset` | Kills jobs and sessions and deletes the rootfs. Refused while installing. |
@@ -104,3 +106,26 @@ companion keeps itself started and in the foreground, with a notification.
 Without that, the spike saw Android kill a busy PRoot within minutes. The
 companion goes back to the background 5 seconds after the last work ended,
 so a run of short commands does not make the notification flicker.
+
+## The Linux runtime (interface 4 to 6)
+
+PRoot is in the APK: it is GPL-2.0, built from source (with talloc and
+libandroid-shmem) and run as a separate program (see `third_party/README.md` and
+`app/src/main/assets/licenses/proot-SOURCE.txt`). Nothing is downloaded,
+so **no call performs a network install for the runtime**.
+
+- `installRuntime(IInstallCallback)` (version 4) returns null at once when
+  the runtime is present, which it always is in an intact APK. It never
+  calls the callback. It exists only so older callers can probe for the
+  runtime the way they used to.
+- `offerRuntime(version, url, sha256)` (version 5) does nothing. Released
+  Gotcha versions still call it before the first command that needs the
+  runtime; the method stays because interface methods are positional.
+- `ShellInfo.runtimeReady` and `runtimeVersion` (version 4) report the
+  bundled copy (`runtimeVersion` is the PRoot release the build compiles,
+  for example "5.1.107.91"); `runtimeInstalling` (version 6) is always
+  false.
+
+Errors. A call that needs the runtime when the APK is broken throws
+`IllegalStateException("The Linux runtime is missing from this APK; ...")`.
+This cannot happen in an intact install: it means the APK itself is damaged.

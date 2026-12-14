@@ -1,11 +1,9 @@
 name: Release
 
 # Builds the signed companion APK for a version tag (v0.1.0, ...) and attaches
-# it, with its SHA-256, to a release in this repository. The repository is
-# private, so the release is too: testers are given the APK by hand, and
-# nothing here publishes it anywhere else (see "Distribution" in
-# docs/plan.md). The tag must match versionName in app/build.gradle.kts and
-# point at a commit on main.
+# it, with its SHA-256, to a public release in this repository. F-Droid's
+# recipe compares its own build against that APK. The tag must match
+# versionName in app/build.gradle.kts and point at a commit on main.
 #
 # Needs these repository secrets (the same values as Gotcha's release, because
 # the two apps must share a signing certificate):
@@ -42,19 +40,9 @@ jobs:
         with:
           # main's history, to check the tag is on it.
           fetch-depth: 0
-          # PRoot and libandroid-shmem are submodules; the release has to be
-          # built from (and traceable to) the exact commits recorded here.
+          # Recursive: the release compiles PRoot, libandroid-shmem and
+          # talloc from the submodules under third_party/ into the APK.
           submodules: recursive
-
-      - name: Refuse to publish from a public repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VISIBILITY=$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)
-          if [ "$VISIBILITY" != "PRIVATE" ]; then
-            echo "::error::Repository visibility is $VISIBILITY. The companion APK is only released from a private repository."
-            exit 1
-          fi
 
       - name: Read version
         id: version
@@ -94,12 +82,11 @@ jobs:
           fi
           {
             echo
-            echo "### Third-party sources in this build"
+            echo "### Third-party code and the Linux runtime"
             echo
             echo "Built from commit \`$(git rev-parse --short HEAD)\` of this repository."
-            echo "PRoot (GPL-2.0) and talloc (LGPL-3.0-or-later) are built from \`third_party/\` with the CMake files in \`app/src/main/cpp/\`; local changes are listed in \`third_party/README.md\`."
+            echo "This APK contains PRoot (GPL-2.0-only), talloc (LGPL-3.0-or-later) and libandroid-shmem (BSD-3-Clause), built from source from the submodules at the commits listed in \`assets/licenses/proot-SOURCE.txt\`, running PRoot as a separate program. See \`third_party/README.md\`."
             echo
-            git submodule status --recursive | sed 's/^[ +-]*\([0-9a-f]*\) \(.*\)$/- `\2` at `\1`/'
           } >> release_notes.md
 
       - uses: actions/setup-java@v5
@@ -182,12 +169,23 @@ jobs:
             echo "::error::APK is marked debuggable"
             exit 1
           fi
+          # The licence boundary (third_party/README.md). PRoot is GPL-2.0 and is
+          # built from source into this APK, with its loader, talloc and
+          # libandroid-shmem; all four plus our own libshellspawn.so must be
+          # present, and no other native library may be. The Gradle task
+          # checkReleaseApkLicences checks the same thing during the build;
+          # this is the second lock, on the published artefact.
           for lib in libproot.so libprootloader.so libtalloc.so libandroid-shmem.so libshellspawn.so; do
             if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
-              echo "::error::APK is missing lib/arm64-v8a/$lib"
+              echo "::error::APK is missing lib/arm64-v8a/$lib. PRoot and its libraries are built from source into the APK (third_party/README.md)."
               exit 1
             fi
           done
+          if unzip -l "$APK" | grep -c 'lib/arm64-v8a/' | grep -qv '^5$'; then
+            echo "::error::The APK has native libraries other than the five expected ones:"
+            unzip -l "$APK" | grep 'lib/arm64-v8a/'
+            exit 1
+          fi
 
           # A release build accepts only Gotcha with the release certificate.
           # The test client's package and the debug certificate belong to the
@@ -223,7 +221,7 @@ jobs:
             release_notes.md
           retention-days: 3
 
-      - name: Create the private release
+      - name: Create the release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}

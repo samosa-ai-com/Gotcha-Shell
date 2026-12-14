@@ -17,6 +17,7 @@ import android.os.storage.StorageManager
 import com.gotcha.shell.runtime.CommandRunner
 import com.gotcha.shell.runtime.FileTransfer
 import com.gotcha.shell.runtime.JobManager
+import com.gotcha.shell.runtime.Proot
 import com.gotcha.shell.runtime.PtySession
 import com.gotcha.shell.runtime.Rootfs
 import com.gotcha.shell.runtime.RootfsConfig
@@ -35,6 +36,7 @@ import java.io.IOException
 class ShellService : Service() {
     private lateinit var callerCheck: CallerCheck
     private lateinit var rootfs: Rootfs
+    private lateinit var proot: Proot
     private lateinit var runtime: ShellRuntime
     private lateinit var runner: CommandRunner
     private lateinit var installer: RootfsInstaller
@@ -43,11 +45,26 @@ class ShellService : Service() {
     private lateinit var work: WorkTracker
     private val sessions = SessionRegistry<PtySession>()
 
+    /** True between [enterForeground] and [leaveForeground]. */
+    @Volatile private var foreground = false
+
     override fun onCreate() {
         super.onCreate()
         callerCheck = CallerCheck(packageManager)
         rootfs = Rootfs(filesDir)
-        runtime = ShellRuntime(this, rootfs)
+        // PRoot ships in the APK, in the app's native library directory.
+        proot = Proot(filesDir, File(applicationInfo.nativeLibraryDir))
+        // Older builds downloaded PRoot into filesDir instead; remove that
+        // copy once, off the main thread. Best effort: it must never fail
+        // the start, and it touches only the old download paths.
+        Thread(
+            { runCatching { proot.removeDownloadedCopy() } },
+            "remove-downloaded-proot",
+        ).apply {
+            isDaemon = true
+            start()
+        }
+        runtime = ShellRuntime(this, rootfs, proot)
         runner = CommandRunner(runtime)
         installer = RootfsInstaller(rootfs, cacheDir, runtime::dnsServers)
         val handler = Handler(Looper.getMainLooper())
@@ -84,12 +101,18 @@ class ShellService : Service() {
                 runningJobs = jobs.runningCount
                 sessionCount = sessions.count
                 maxSessions = sessions.max
+                runtimeVersion = proot.version
+                runtimeReady = proot.isReady
+                runtimeInstalling = false
             }
         }
 
         override fun run(request: RunRequest): RunResult {
             enforceCaller()
-            return work.around { runner.run(request) }
+            return work.around {
+                ensureRuntime()
+                runner.run(request)
+            }
         }
 
         override fun openSession(rows: Int, cols: Int): ParcelFileDescriptor {
@@ -120,6 +143,10 @@ class ShellService : Service() {
             enforceCaller()
             return work.around {
                 try {
+                    // The runtime has to exist before a rootfs is any use, and
+                    // this is what makes an old Gotcha's "Install Linux"
+                    // button do the whole job.
+                    ensureRuntime()
                     // A session must not outlive the rootfs it runs in.
                     sessions.closeAll()
                     jobs.killAll()
@@ -144,6 +171,7 @@ class ShellService : Service() {
             enforceCaller()
             check(rootfs.isReady) { "No rootfs installed" }
             return work.around {
+                ensureRuntime()
                 RootfsConfig.apply(rootfs.dir, runtime.dnsServers())
                 runner.execute(
                     listOf("/bin/sh", "-c", "dpkg --configure -a && apt-get -f install -y"),
@@ -163,6 +191,7 @@ class ShellService : Service() {
 
         override fun startJob(request: RunRequest): String {
             enforceCaller()
+            ensureRuntime()
             return jobs.start(request)
         }
 
@@ -178,12 +207,41 @@ class ShellService : Service() {
 
         override fun importFile(source: ParcelFileDescriptor, guestPath: String): RunResult {
             enforceCaller()
-            return work.around { files.import(source, guestPath) }
+            return work.around {
+                ensureRuntime()
+                files.import(source, guestPath)
+            }
         }
 
         override fun exportFile(guestPath: String): ParcelFileDescriptor? {
             enforceCaller()
-            return files.export(guestPath)
+            // The rootfs lives inside the runtime's mounts; exporting from an
+            // uninstalled runtime would fail with a less obvious error.
+            return work.around {
+                ensureRuntime()
+                files.export(guestPath)
+            }
+        }
+
+        override fun installRuntime(callback: IInstallCallback?): String? {
+            enforceCaller()
+            // The runtime ships in the APK, so there is nothing to install.
+            // Kept because Gotcha calls it and interface methods are
+            // positional; a missing method would shift every call after it.
+            return if (proot.isReady) {
+                null
+            } else {
+                "The Linux runtime is missing from this APK; reinstall the app"
+            }
+        }
+
+        override fun offerRuntime(version: String, url: String, sha256: String) {
+            enforceCaller()
+            // No-op: PRoot ships in the APK, so there is nothing to offer.
+            // Released Gotcha versions still call this before the first
+            // command that needs the runtime, and the method must stay:
+            // interface methods are called by position, so removing one would
+            // shift every method after it.
         }
     }
 
@@ -192,6 +250,8 @@ class ShellService : Service() {
      * work.end(): from the session's onClose, or here when no session starts.
      */
     private fun openPtySession(rows: Int, cols: Int): Pair<String, ParcelFileDescriptor> {
+        // Before work.begin(): a failed download must not leak a work token.
+        ensureRuntime()
         work.begin()
         var started = false
         try {
@@ -217,35 +277,52 @@ class ShellService : Service() {
         -1
     }
 
+    /**
+     * Makes sure the Linux runtime is there. It ships in the APK, so this is
+     * only a sanity check: a build without it is broken, and there is
+     * nothing to download any more.
+     */
+    private fun ensureRuntime() {
+        check(proot.isReady) { "The Linux runtime is missing from this APK; reinstall the app" }
+    }
+
     private fun enterForeground() {
         // Started as well as bound, so unbinding does not destroy the service
         // while work runs. Target 28 may start a foreground service from the
         // background; startForeground follows at once, as required.
         startForegroundService(Intent(this, ShellService::class.java))
-        startForeground(NOTIFICATION_ID, notification())
+        foreground = true
+        startForeground(NOTIFICATION_ID, notification(getString(R.string.notification_running), null))
     }
 
     private fun leaveForeground() {
+        foreground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun notification(): Notification {
+    /** [percent] non-null draws a determinate bar; [busy] draws an indeterminate one. */
+    private fun notification(text: String, percent: Int?, busy: Boolean = false): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW),
         )
-        return Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_manage)
-            .setContentTitle(getString(R.string.notification_running))
+            .setContentTitle(text)
             .setOngoing(true)
-            .build()
+        when {
+            percent != null -> builder.setProgress(PROGRESS_MAX, percent, false)
+            busy -> builder.setProgress(0, 0, true)
+        }
+        return builder.build()
     }
 
     companion object {
-        const val INTERFACE_VERSION = 3
+        const val INTERFACE_VERSION = 6
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL = "shell"
         private const val REPAIR_TIMEOUT_S = 60 * 60
+        private const val PROGRESS_MAX = 100
     }
 }

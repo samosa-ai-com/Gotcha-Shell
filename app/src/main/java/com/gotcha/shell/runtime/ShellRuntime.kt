@@ -10,7 +10,7 @@ import java.io.File
  * The argument list and environment follow Mobile-Harness's RuntimeInstaller
  * (https://github.com/techjarves/Mobile-Harness, MIT).
  */
-class ShellRuntime(private val context: Context, val rootfs: Rootfs) {
+class ShellRuntime(private val context: Context, val rootfs: Rootfs, val proot: Proot) {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
 
     /** How to start a guest command. */
@@ -26,11 +26,16 @@ class ShellRuntime(private val context: Context, val rootfs: Rootfs) {
 
     /** Spawns [guestCommand] inside the rootfs. */
     fun spawn(guestCommand: List<String>, options: Options = Options()): SpawnedProcess {
+        // Separate messages: Gotcha tells them apart and offers the right
+        // next step (reinstall this app, whose APK carries the runtime, or
+        // install the Linux system).
+        check(proot.isReady) { "No Linux runtime installed" }
         check(rootfs.isReady) { "No rootfs installed" }
         RootfsConfig.refreshDns(rootfs.dir, dnsServers())
         val prootTmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val argv = buildList {
-            add(File(nativeDir, "libproot.so").absolutePath)
+            // The installed copy, never a path a caller supplied.
+            add(proot.binary.absolutePath)
             // dpkg creates hard links; Android denies link() to apps.
             add("--link2symlink")
             add("-0")
@@ -57,9 +62,13 @@ class ShellRuntime(private val context: Context, val rootfs: Rootfs) {
         // Caller entries may replace the defaults above but not the PRoot
         // settings below; EnvPolicy has already refused PROOT_* and LD_*.
         options.env.forEach { entry -> env[entry.substringBefore('=')] = entry.substringAfter('=') }
-        env["LD_LIBRARY_PATH"] = nativeDir.absolutePath
+        // The runtime's own directory first: it holds libtalloc.so and
+        // libandroid-shmem.so, which PRoot needs by name and which no other
+        // directory on the phone provides. nativeDir stays for our own
+        // libraries. LD_LIBRARY_PATH is searched before a binary's DT_RUNPATH.
+        env["LD_LIBRARY_PATH"] = "${proot.libDir.absolutePath}:${nativeDir.absolutePath}"
         env["PROOT_TMP_DIR"] = prootTmp.absolutePath
-        env["PROOT_LOADER"] = File(nativeDir, "libprootloader.so").absolutePath
+        env["PROOT_LOADER"] = proot.loader.absolutePath
         // Mobile-Harness found PRoot's seccomp acceleration unreliable on
         // some Android kernels; ptrace-only is slower but works everywhere.
         env["PROOT_NO_SECCOMP"] = "1"

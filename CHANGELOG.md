@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.3.0 (versionCode 6) - unreleased, Binder interface version 6
+
+### Licensing
+- Gotcha Shell is free software again, under AGPL-3.0-or-later like Gotcha.
+  The proprietary licence of 0.2.0 is replaced. PRoot (GPL-2.0-only) is built
+  in and runs as a separate program; the rules are in `third_party/README.md`.
+
+### Changed
+- PRoot is built into the APK from source (with talloc and libandroid-shmem)
+  and runs as a separate program; the runtime download, the backend lookup
+  and the pinned bundle are gone. An old downloaded copy (`proot/`,
+  `proot-staging/` and `proot-version` under filesDir) is removed on start;
+  the Linux system is left alone.
+- `offerRuntime` does nothing (released Gotcha versions still call it, so the
+  method stays) and `installRuntime` returns at once; `ShellInfo.runtimeReady`
+  is always true and `runtimeInstalling` always false. The Binder interface
+  version stays 6.
+- Gotcha treats Shell versionCode 6 and later as carrying PRoot, so this must
+  ship as versionCode 6 or later.
+
+## 0.2.0 (versionCode 5) - 2026-11-20, Binder interface version 6
+
+The companion is now proprietary software, and no GPL or LGPL binary ships in
+its APK any more.
+
+### Licensing
+
+- Root `LICENSE` is proprietary (was AGPL-3.0, which could not be combined with
+  PRoot's GPL-2.0-only in any case).
+- PRoot, its loader, talloc and libandroid-shmem are **no longer in the APK**.
+  They are downloaded on first use, verified against a SHA-256 compiled into
+  the signed APK, and run as a separate process.
+- `checkReleaseApkLicences` fails a release build that contains any of them,
+  and CI checks the published artefact again.
+- Licence texts: the three notices for the downloaded libraries left the APK
+  and now travel with the binaries. Apache Commons Compress's licence and
+  NOTICE were missing and are now included.
+
+### First use needs the network
+
+A command run before the runtime is installed installs it first, showing
+progress in the foreground notification. Without a network connection, or with
+the backend unreachable, the shell cannot start. There is deliberately no
+bundled fallback: it would put GPL bytes back in the APK.
+
+### Interface (versions 4 to 6, additive)
+
+- Version 4: `installRuntime(IInstallCallback)`; `ShellInfo.runtimeReady` and
+  `runtimeVersion`; `IInstallCallback` gained the phases `download-runtime`,
+  `verify-runtime` and `install-runtime`.
+- Version 5: `offerRuntime(version, url, sha256)`, so Gotcha can pass a signed
+  URL it obtained with the user's session. The companion holds no credential.
+- Version 6: `ShellInfo.runtimeInstalling`.
+- The runtime checksum must equal the one compiled into this build. A backend
+  answer or a pushed URL chooses where the bytes come from, never which bytes
+  they are.
+
+### Build
+
+- `-PbundleProot=true` builds a debug APK carrying PRoot for offline work. It is
+  refused for any release task.
+- `-PbackendBaseUrl=...` points a build at another runtime endpoint.
+- `-PdebugCertSha256=...` supplies the pinned debug certificate, which is
+  per-machine; without it a developer whose debug keystore differs cannot test
+  the service at all.
+
 ## 0.1.2 (versionCode 4) - 2026-11-17, Binder interface version 3
 
 ### Interface (version 3, additive)

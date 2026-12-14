@@ -66,4 +66,28 @@ interface IShellService {
 
     /** Hangs up the session. Returns false if the id is unknown. */
     boolean closeSession(String sessionId);
+
+    // Added in interface version 4.
+
+    /**
+     * Installs the Linux runtime (PRoot), which ships in the companion's
+     * APK. Kept so older callers can probe for it: returns null at once
+     * when the runtime is present, or an error message when this APK is
+     * broken. Never reports progress; the callback is unused.
+     */
+    @nullable String installRuntime(IInstallCallback callback);
+
+    // Added in interface version 5.
+
+    /**
+     * Tells the companion where to fetch the Linux runtime from. A no-op
+     * since the version that built PRoot into the APK: released Gotcha
+     * versions still call it before the first command that needs the
+     * runtime, and the method must stay (interface methods are called by
+     * position), so it accepts and ignores the arguments.
+     *
+     * Optional: it was optional before, and now it does nothing at all.
+     * Calling it repeatedly is allowed, as before.
+     */
+    void offerRuntime(String version, String url, String sha256);
 }
