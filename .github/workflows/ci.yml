@@ -1,0 +1,164 @@
+name: CI
+
+# The same checks as Gotcha's CI, on the same self-hosted runner (no GitHub
+# Actions minutes, which this private repository would otherwise pay for).
+# The runner takes one job at a time, so every redundant run delays the next:
+# - `build` runs on PRs to main/development and on pushes to development.
+#   A push to development skips `build` while an open PR from development
+#   already builds the same commit (see the dedupe job).
+# - Pushes to main don't run CI: each PR's run already built the merge result.
+# - Changes that touch only CHANGELOG.md or docs/ don't run CI: nothing here
+#   compiles, lints or tests them.
+# - workflow_dispatch runs `build` on any branch by hand.
+
+on:
+  pull_request:
+    branches: [main, development]
+    paths-ignore:
+      - CHANGELOG.md
+      - "docs/**"
+  push:
+    branches: [development]
+    paths-ignore:
+      - CHANGELOG.md
+      - "docs/**"
+  workflow_dispatch:
+
+# Manual runs get their own group so they never cancel a push/PR build of the
+# same branch, and are never cancelled themselves.
+concurrency:
+  group: ci-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  # Decides whether `build` runs. Self-hosted too: a GitHub-hosted job would
+  # spend this private repository's minutes, and this one takes seconds.
+  dedupe:
+    runs-on: [self-hosted, chanakya]
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          SKIP=false
+          if [ "$EVENT" = "push" ]; then
+            BRANCH="${GITHUB_REF#refs/heads/}"
+            # On an API error, build anyway.
+            PRS=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
+              --json number --jq '[.[] | "#\(.number)"] | join(" ")') || PRS=""
+            if [ -n "$PRS" ]; then
+              echo "Open PR $PRS from $BRANCH builds this commit; skipping the push build."
+              SKIP=true
+            fi
+          fi
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: dedupe
+    # !cancelled() instead of the implicit success(): if dedupe itself fails,
+    # its output is empty and build runs rather than silently skipping.
+    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' }}
+    runs-on: [self-hosted, chanakya]
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # Pinned in app/build.gradle.kts (ndkVersion, externalNativeBuild cmake).
+      NDK_VERSION: "28.2.13676358"
+      CMAKE_VERSION: "3.22.1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The base branch's history, for the interface check below.
+          fetch-depth: 0
+          # The native build compiles PRoot, libandroid-shmem and talloc from
+          # the submodules under third_party/.
+          submodules: recursive
+
+      # Self-hosted only: the checkout has no local.properties (gitignored),
+      # so Gradle needs ANDROID_HOME. Runners that already export it keep
+      # their own SDK; BeyondMax has none set and falls back to its path.
+      - name: Point at the Android SDK
+        if: runner.environment != 'github-hosted'
+        run: |
+          SDK="${ANDROID_HOME:-/home/rishabh/Android/Sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Gotcha needs no NDK, so the shared runner may not have this one yet.
+      # Installed once into the runner's SDK, then found on every later run.
+      - name: Make sure the NDK and CMake are installed
+        run: |
+          if [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ] && [ -d "$ANDROID_HOME/cmake/$CMAKE_VERSION" ]; then
+            echo "NDK $NDK_VERSION and CMake $CMAKE_VERSION are installed."
+            exit 0
+          fi
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::No sdkmanager under $ANDROID_HOME/cmdline-tools; install NDK $NDK_VERSION and CMake $CMAKE_VERSION on the runner by hand."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
+
+      # Gotcha calls the service by method position, so a removed or reordered
+      # method breaks every Gotcha already installed. Only additions at the end
+      # are allowed; a method no longer needed stays and does nothing.
+      - name: The Binder interface only grows
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          AIDL=app/src/main/aidl/com/gotcha/shell/IShellService.aidl
+          methods() {
+            grep -oE '^\s*(oneway\s+)?(@nullable\s+)?[A-Za-z<>\[\]]+\s+[a-zA-Z]+\(' \
+              | sed -E 's/^\s*//; s/\s+/ /g'
+          }
+          OLD=$(git show "$BASE:$AIDL" | methods)
+          NEW=$(methods < "$AIDL")
+          case "$NEW" in
+            "$OLD"*) echo "IShellService keeps every method of $BASE, in order." ;;
+            *)
+              echo "::error::IShellService.aidl removed or reordered a method compared with $BASE."
+              diff <(printf '%s\n' "$OLD") <(printf '%s\n' "$NEW") || true
+              exit 1
+              ;;
+          esac
+
+      # No baselines: the whole repo must pass detekt and lint on every run.
+      - name: Detekt
+        run: ./gradlew detekt --stacktrace
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Android Lint
+        run: ./gradlew lintDebug --stacktrace
+
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      # Only when something failed, and kept for a day: artefacts count against
+      # the organisation's storage quota.
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/build/test-results/testDebugUnitTest/
+          retention-days: 1
