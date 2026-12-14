@@ -30,10 +30,13 @@ concurrency:
   group: ci-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
+# Both jobs run on our own machine. A pull request from a fork would run its
+# author's code there, so fork pull requests never start either job; pull
+# requests from branches of this repository, pushes and manual runs do.
 jobs:
-  # Decides whether `build` runs. Self-hosted too: a GitHub-hosted job would
-  # spend this private repository's minutes, and this one takes seconds.
+  # Decides whether `build` runs. Self-hosted too: it takes seconds.
   dedupe:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, chanakya]
     timeout-minutes: 5
     permissions:
@@ -62,8 +65,10 @@ jobs:
   build:
     needs: dedupe
     # !cancelled() instead of the implicit success(): if dedupe itself fails,
-    # its output is empty and build runs rather than silently skipping.
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' }}
+    # its output is empty and build runs rather than silently skipping. That
+    # is also why the fork check is repeated here: a skipped dedupe must not
+    # let build through.
+    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, chanakya]
     timeout-minutes: 45
     permissions:
