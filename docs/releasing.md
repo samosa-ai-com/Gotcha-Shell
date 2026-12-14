@@ -55,5 +55,8 @@ with the commit the release was built from. A manual run
 (`workflow_dispatch`) builds and verifies the same APK without creating a
 release, and keeps it as a short-lived workflow artefact.
 
-The workflow currently refuses to run from a public repository, and that
-step must change when the repository goes public.
+A tag run refuses to release while the repository is not public. The APK
+contains PRoot (GPL-2.0) and talloc (LGPL-3.0), so it may only be handed out
+from a commit whose source anyone can get. The release is public, and its
+`Gotcha-Shell.apk` is the reference APK that F-Droid's build is compared
+against, so do not rename or replace the asset after release.

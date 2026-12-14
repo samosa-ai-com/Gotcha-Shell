@@ -1,10 +1,9 @@
 name: Release
 
 # Builds the signed companion APK for a version tag (v0.1.0, ...) and attaches
-# it, with its SHA-256, to a release in this repository. The repository is
-# private, so the release is too: testers are given the APK by hand, and
-# nothing here publishes it anywhere else. The tag must match versionName in
-# app/build.gradle.kts and point at a commit on main.
+# it, with its SHA-256, to a public release in this repository. F-Droid's
+# recipe compares its own build against that APK. The tag must match
+# versionName in app/build.gradle.kts and point at a commit on main.
 #
 # Needs these repository secrets (the same values as Gotcha's release, because
 # the two apps must share a signing certificate):
@@ -45,13 +44,19 @@ jobs:
           # talloc from the submodules under third_party/ into the APK.
           submodules: recursive
 
-      - name: Refuse to publish from a public repository
+      # The APK carries PRoot (GPL-2.0) and talloc (LGPL-3.0), so everyone who
+      # gets it must be able to get the source it was built from: a release
+      # is only made from a public repository (third_party/README.md). A
+      # manual run only builds a workflow artifact for repository members,
+      # so it may run while the repository is private.
+      - name: Refuse to release from a private repository
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VISIBILITY=$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)
-          if [ "$VISIBILITY" != "PRIVATE" ]; then
-            echo "::error::Repository visibility is $VISIBILITY. The companion APK is only released from a private repository."
+          if [ "$VISIBILITY" != "PUBLIC" ]; then
+            echo "::error::Repository visibility is $VISIBILITY. The APK contains GPL code, so it is only released from a public repository, where its source is."
             exit 1
           fi
 
@@ -232,7 +237,7 @@ jobs:
             release_notes.md
           retention-days: 3
 
-      - name: Create the private release
+      - name: Create the release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
