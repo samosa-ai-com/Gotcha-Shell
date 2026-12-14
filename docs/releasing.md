@@ -45,7 +45,7 @@ and checks the result before creating the release:
 - the APK carries the five expected native libraries
   (`libproot.so`, `libprootloader.so`, `libtalloc.so`,
   `libandroid-shmem.so`, `libshellspawn.so`) and no others, so PRoot is
-  built in from source with its licences (see [licensing.md](licensing.md));
+  built in from source with its licences (see [third_party/README.md](../third_party/README.md));
 - the release dex holds neither the test client's package nor the debug
   certificate, which belong to debug builds only.
 

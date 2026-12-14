@@ -3,8 +3,8 @@ name: Release
 # Builds the signed companion APK for a version tag (v0.1.0, ...) and attaches
 # it, with its SHA-256, to a release in this repository. The repository is
 # private, so the release is too: testers are given the APK by hand, and
-# nothing here publishes it anywhere else. The tag must match versionName in app/build.gradle.kts and
-# point at a commit on main.
+# nothing here publishes it anywhere else. The tag must match versionName in
+# app/build.gradle.kts and point at a commit on main.
 #
 # Needs these repository secrets (the same values as Gotcha's release, because
 # the two apps must share a signing certificate):
@@ -96,7 +96,7 @@ jobs:
             echo "### Third-party code and the Linux runtime"
             echo
             echo "Built from commit \`$(git rev-parse --short HEAD)\` of this repository."
-            echo "This APK contains PRoot (GPL-2.0-only), talloc (LGPL-3.0-or-later) and libandroid-shmem (BSD-3-Clause), built from source from the submodules at the commits listed in \`assets/licenses/proot-SOURCE.txt\`, running PRoot as a separate program. See \`docs/licensing.md\`."
+            echo "This APK contains PRoot (GPL-2.0-only), talloc (LGPL-3.0-or-later) and libandroid-shmem (BSD-3-Clause), built from source from the submodules at the commits listed in \`assets/licenses/proot-SOURCE.txt\`, running PRoot as a separate program. See \`third_party/README.md\`."
             echo
           } >> release_notes.md
 
@@ -180,7 +180,7 @@ jobs:
             echo "::error::APK is marked debuggable"
             exit 1
           fi
-          # The licence boundary (docs/licensing.md). PRoot is GPL-2.0 and is
+          # The licence boundary (third_party/README.md). PRoot is GPL-2.0 and is
           # built from source into this APK, with its loader, talloc and
           # libandroid-shmem; all four plus our own libshellspawn.so must be
           # present, and no other native library may be. The Gradle task
@@ -188,7 +188,7 @@ jobs:
           # this is the second lock, on the published artefact.
           for lib in libproot.so libprootloader.so libtalloc.so libandroid-shmem.so libshellspawn.so; do
             if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
-              echo "::error::APK is missing lib/arm64-v8a/$lib. PRoot and its libraries are built from source into the APK (docs/licensing.md)."
+              echo "::error::APK is missing lib/arm64-v8a/$lib. PRoot and its libraries are built from source into the APK (third_party/README.md)."
               exit 1
             fi
           done

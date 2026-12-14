@@ -70,4 +70,4 @@ Sessions and jobs are capped, commands time out, and output kept per stream
 is bounded; see [interface.md](interface.md). Shell output is untrusted
 data to Gotcha's agent: tools that change Gotcha's settings or memory ask
 the user for confirmation after consuming it. The licences that constrain
-the build are in [licensing.md](licensing.md).
+the build are in [third_party/README.md](../third_party/README.md).

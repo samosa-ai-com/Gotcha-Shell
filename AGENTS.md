@@ -96,6 +96,8 @@ Same conventions as Gotcha:
   `app/src/main/assets/licenses/` and keep attribution in file headers.
 - Keep local changes to third-party sources minimal and listed in
   `third_party/README.md`.
+- PRoot must always run as a separate process, never linked or loaded into
+  Shell's own code. The licence rules are in `third_party/README.md`.
 
 ## Style
 
