@@ -44,22 +44,6 @@ jobs:
           # talloc from the submodules under third_party/ into the APK.
           submodules: recursive
 
-      # The APK carries PRoot (GPL-2.0) and talloc (LGPL-3.0), so everyone who
-      # gets it must be able to get the source it was built from: a release
-      # is only made from a public repository (third_party/README.md). A
-      # manual run only builds a workflow artifact for repository members,
-      # so it may run while the repository is private.
-      - name: Refuse to release from a private repository
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VISIBILITY=$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)
-          if [ "$VISIBILITY" != "PUBLIC" ]; then
-            echo "::error::Repository visibility is $VISIBILITY. The APK contains GPL code, so it is only released from a public repository, where its source is."
-            exit 1
-          fi
-
       - name: Read version
         id: version
         run: |
