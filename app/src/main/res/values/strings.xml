@@ -3,9 +3,6 @@
     <string name="app_name">Gotcha Shell</string>
     <string name="channel_name">Running commands</string>
     <string name="notification_running">Gotcha Shell is running a command</string>
-    <string name="notification_runtime_download">Downloading essential backend for shell…</string>
-    <string name="notification_runtime_verify">Checking the downloaded backend for shell</string>
-    <string name="notification_runtime_install">Installing the backend for shell</string>
     <string name="permission_shell_label">Use the Gotcha shell</string>
     <string name="permission_shell_description">Run commands in Gotcha Shell\'s Linux environment.</string>
 </resources>

@@ -1,0 +1,15 @@
+PRoot, talloc and libandroid-shmem are built from source into this APK
+and run as a separate program. PRoot is never linked into the app.
+
+- PRoot (GPL-2.0-only): https://github.com/termux/proot.git
+  at commit 61681c6481197e3c0cec6726075053adb740f235 (tag v5.1.107.91).
+  Licence text: proot-GPL-2.0.txt (copy of third_party/proot/COPYING).
+- libandroid-shmem (BSD-3-Clause):
+  https://github.com/termux/libandroid-shmem.git
+  at commit 7f0bd7e25dbdd146265aff7c6a890029e374622d (tag v0.7).
+  Licence text: libandroid-shmem-BSD-3-Clause.txt
+  (copy of third_party/libandroid-shmem/LICENSE).
+- talloc (LGPL-3.0-or-later) 2.4.3, vendored in third_party/talloc from
+  https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz
+  (SHA-256 dc46c40b9f46bb34dd97fe41f548b0e8b247b77a918576733c528e83abd854dd).
+  Licence text: talloc-LGPL-3.0.txt (copy of third_party/talloc/LICENSE).

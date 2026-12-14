@@ -8,67 +8,75 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class ProotTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private fun installed(filesDir: File) {
-        File(filesDir, "proot").mkdirs()
-        File(filesDir, "proot/proot").apply { writeText("x") }.setExecutable(true, true)
-        File(filesDir, "proot/loader").writeText("x")
-        File(filesDir, "proot-version").writeText("5.1.107.91-1\n")
-    }
-
-    @Test fun `absent until the marker is written`() {
-        val proot = Proot(folder.root)
-        assertFalse(proot.isReady)
-        installed(folder.root)
-        assertTrue(proot.isReady)
-        assertEquals("5.1.107.91-1", proot.version)
-    }
-
-    @Test fun `a marker without an executable is not ready`() {
-        File(folder.root, "proot-version").writeText("5.1.107.91-1")
-        assertFalse(Proot(folder.root).isReady)
-    }
-
-    @Test fun `delete removes the runtime and the marker`() {
-        installed(folder.root)
-        val proot = Proot(folder.root)
-        proot.delete()
-        assertFalse(proot.isReady)
-        assertFalse(File(folder.root, "proot").exists())
-        assertFalse(File(folder.root, "proot-version").exists())
-    }
-
-    @Test fun `deleting the installed copy leaves a staged one alone`() {
-        installed(folder.root)
-        File(folder.root, "proot-staging").mkdirs()
-        File(folder.root, "proot-staging/proot").writeText("x")
-        val proot = Proot(folder.root)
-        proot.deleteInstalled()
-        assertFalse(proot.isReady)
-        assertFalse(proot.dir.exists())
-        assertTrue(File(folder.root, "proot-staging/proot").isFile)
-    }
-
-    @Test fun `a bundled debug copy wins and needs no marker`() {
+    private fun nativeDir(): File {
         val native = folder.newFolder("native")
         File(native, "libproot.so").apply { writeText("x") }.setExecutable(true, true)
         File(native, "libprootloader.so").writeText("x")
+        return native
+    }
+
+    @Test fun `ready when the bundled binary is executable`() {
+        val native = nativeDir()
         val proot = Proot(folder.newFolder("files"), native)
         assertTrue(proot.isReady)
-        assertEquals("bundled-debug", proot.version)
+        assertEquals("5.1.107.91", proot.version)
         assertEquals(File(native, "libproot.so"), proot.binary)
         assertEquals(File(native, "libprootloader.so"), proot.loader)
         assertEquals(native, proot.libDir)
     }
 
-    @Test fun `no bundled copy means the downloaded paths`() {
-        val files = folder.newFolder("files2")
-        val proot = Proot(files, folder.newFolder("empty"))
-        assertEquals(File(files, "proot/proot"), proot.binary)
-        assertEquals(File(files, "proot/loader"), proot.loader)
-        assertFalse(proot.isReady)
+    @Test fun `not ready when the bundled binary is not executable`() {
+        val native = folder.newFolder("native")
+        File(native, "libproot.so").writeText("x")
+        assertFalse(Proot(folder.newFolder("files"), native).isReady)
+    }
+
+    @Test fun `not ready when the bundled binary is missing`() {
+        assertFalse(Proot(folder.newFolder("files"), folder.newFolder("empty")).isReady)
+    }
+
+    @Test fun `removeDownloadedCopy removes the old download and nothing else`() {
+        val files = folder.newFolder("files")
+        File(files, "proot").mkdirs()
+        File(files, "proot/proot").writeText("x")
+        File(files, "proot-staging").mkdirs()
+        File(files, "proot-staging/proot").writeText("x")
+        File(files, "proot-version").writeText("5.1.107.91-1")
+        // What an old download must never touch: the rootfs and other files.
+        File(files, "rootfs").mkdirs()
+        File(files, "rootfs/bin-sh").writeText("x")
+        File(files, "other.txt").writeText("x")
+
+        Proot(files, nativeDir()).removeDownloadedCopy()
+
+        assertFalse(File(files, "proot").exists())
+        assertFalse(File(files, "proot-staging").exists())
+        assertFalse(File(files, "proot-version").exists())
+        assertTrue(File(files, "rootfs/bin-sh").isFile)
+        assertTrue(File(files, "other.txt").isFile)
+    }
+
+    @Test fun `removeDownloadedCopy does not follow a symlink into the rootfs`() {
+        val files = folder.newFolder("files")
+        val rootfs = File(files, "rootfs").apply { mkdirs() }
+        File(rootfs, "sentinel").writeText("x")
+        val prootDir = File(files, "proot").apply { mkdirs() }
+        Files.createSymbolicLink(File(prootDir, "evil").toPath(), rootfs.toPath())
+
+        Proot(files, nativeDir()).removeDownloadedCopy()
+
+        assertFalse(File(files, "proot").exists())
+        assertTrue(File(rootfs, "sentinel").isFile)
+    }
+
+    @Test fun `removeDownloadedCopy tolerates an absent download`() {
+        val files = folder.newFolder("files")
+        Proot(files, nativeDir()).removeDownloadedCopy()
+        assertTrue(files.isDirectory)
     }
 }
