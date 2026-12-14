@@ -109,6 +109,13 @@ Java_com_gotcha_shell_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobje
         // guest, including Binder and the app's own files.
         for (int fd = 3; fd < 1024; fd++) close(fd);
         signal(SIGPIPE, SIG_DFL);
+        // The app's runtime blocks SIGQUIT, SIGUSR1, SIGPIPE and SIGTERM in its
+        // threads, and a blocked mask survives fork() and execve(). Unblock
+        // everything, or PRoot never sees the SIGQUIT that ends a terminal
+        // session and the guest's programs never see SIGPIPE or SIGTERM.
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
         if (chdir(cwd) != 0) _exit(126);
         prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
         execve(argv[0], argv, envp);
