@@ -10,8 +10,9 @@ Linux userspace (PRoot plus an Ubuntu rootfs) and exposes it to Gotcha through
 a bound service. It exists as a separate app so the shell has its own Android
 user ID and cannot touch Gotcha's data.
 
-Design and phases: [docs/plan.md](docs/plan.md). Read it before making
-structural changes.
+Why it is a separate app and its known limits: [README.md](README.md). The
+Binder interface: [docs/interface.md](docs/interface.md). Read both before
+making structural changes.
 
 ## Rules that must not be broken
 
@@ -95,6 +96,8 @@ Same conventions as Gotcha:
   `app/src/main/assets/licenses/` and keep attribution in file headers.
 - Keep local changes to third-party sources minimal and listed in
   `third_party/README.md`.
+- PRoot must always run as a separate process, never linked or loaded into
+  Shell's own code. The licence rules are in `third_party/README.md`.
 
 ## Style
 
