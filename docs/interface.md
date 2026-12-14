@@ -14,7 +14,7 @@ behaviour they do not spell out. Interface version: 6.
 - Every call throws `SecurityException` unless the caller is an allowed
   package with a pinned certificate (see `CallerCheck`).
 - On MIUI a bind started the stopped companion from both a foreground and a
-  background caller (see `spike-results.md`).
+  background caller.
 
 ## Errors
 
