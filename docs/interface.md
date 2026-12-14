@@ -14,7 +14,7 @@ behaviour they do not spell out. Interface version: 6.
 - Every call throws `SecurityException` unless the caller is an allowed
   package with a pinned certificate (see `CallerCheck`).
 - On MIUI a bind started the stopped companion from both a foreground and a
-  background caller (see `spike-results.md`).
+  background caller.
 
 ## Errors
 
@@ -110,7 +110,7 @@ so a run of short commands does not make the notification flicker.
 ## The Linux runtime (interface 4 to 6)
 
 PRoot is in the APK: it is GPL-2.0, built from source (with talloc and
-libandroid-shmem) and run as a separate program (see `licensing.md` and
+libandroid-shmem) and run as a separate program (see `third_party/README.md` and
 `app/src/main/assets/licenses/proot-SOURCE.txt`). Nothing is downloaded,
 so **no call performs a network install for the runtime**.
 

@@ -1,0 +1,50 @@
+# DRAFT for fdroiddata (metadata/com.gotcha.shell.yml). Not submitted.
+# Only after Phases 2-5 of docs/FDROID.md: PRoot built in, reproducible builds,
+# the repository public and relicensed. Fill in the <...> values first.
+AntiFeatures:
+  NonFreeNet:
+    en-US: Works only with Gotcha on a paid Samosa Pro plan (Samosa AI is a network service that is not free software). Downloads the Ubuntu base image from Ubuntu's server on first use.
+Categories:
+  - Development
+  - System
+License: AGPL-3.0-or-later
+AuthorName: Samosa AI
+AuthorEmail: contact@samosa-ai.com
+WebSite: https://samosa-ai.com/gotcha
+SourceCode: https://github.com/samosa-ai-com/Gotcha-Shell
+IssueTracker: https://github.com/samosa-ai-com/Gotcha-Shell/issues
+Changelog: https://github.com/samosa-ai-com/Gotcha-Shell/blob/HEAD/CHANGELOG.md
+
+AutoName: Gotcha Shell
+
+RepoType: git
+Repo: https://github.com/samosa-ai-com/Gotcha-Shell.git
+# One build for both channels: the GitHub release APK is the reference.
+Binaries: https://github.com/samosa-ai-com/Gotcha-Shell/releases/download/v%v/Gotcha-Shell.apk
+
+Builds:
+  - versionName: <VERSION>
+    versionCode: <VERSIONCODE>
+    commit: v<VERSION>
+    subdir: app
+    # PRoot and libandroid-shmem are git submodules (third_party/); talloc is vendored.
+    submodules: true
+    gradle:
+      - yes
+    # Pinned in app/build.gradle.kts (ndkVersion, cmake version); must match the
+    # reference build exactly, or the native libraries differ.
+    ndk: 28.2.13676358
+
+AllowedAPKSigningKeys: 995ce4ebded0512b93bb558aa89ad0ee37e2220adbc82c8d1a1b26762482063b
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+CurrentVersion: <VERSION>
+CurrentVersionCode: <VERSIONCODE>
+
+# Notes for whoever submits this:
+# - The signing key must be Gotcha's: Shell's signature permission and certificate pin
+#   accept only that key, which is why this relies on reproducible builds (C4).
+# - CMake 3.22.1 is pinned in app/build.gradle.kts; check the buildserver provides it
+#   (or add it with sdkmanager in a sudo/prebuild step).
+# - Remove this comment block before submitting.

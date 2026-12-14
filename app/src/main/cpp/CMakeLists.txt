@@ -13,7 +13,7 @@ endif()
 
 # PRoot, talloc and libandroid-shmem are GPL-2.0, LGPL-3.0 and BSD-3. They
 # ship in this APK, built from the sources above, and PRoot runs as a
-# separate process (see docs/licensing.md and
+# separate process (see third_party/README.md and
 # app/src/main/assets/licenses/proot-SOURCE.txt).
 
 set(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")

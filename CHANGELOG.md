@@ -2,6 +2,11 @@
 
 ## 0.3.0 (versionCode 6) - unreleased, Binder interface version 6
 
+### Licensing
+- Gotcha Shell is free software again, under AGPL-3.0-or-later like Gotcha.
+  The proprietary licence of 0.2.0 is replaced. PRoot (GPL-2.0-only) is built
+  in and runs as a separate program; the rules are in `third_party/README.md`.
+
 ### Changed
 - PRoot is built into the APK from source (with talloc and libandroid-shmem)
   and runs as a separate program; the runtime download, the backend lookup
@@ -18,7 +23,7 @@
 ## 0.2.0 (versionCode 5) - 2026-11-20, Binder interface version 6
 
 The companion is now proprietary software, and no GPL or LGPL binary ships in
-its APK any more. See [docs/licensing.md](docs/licensing.md).
+its APK any more.
 
 ### Licensing
 
