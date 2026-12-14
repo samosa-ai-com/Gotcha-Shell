@@ -5,9 +5,30 @@ It runs a Linux userspace (PRoot plus an Ubuntu rootfs) and exposes it to
 Gotcha over a bound service, so the shell has its own Android user ID and
 cannot touch Gotcha's data.
 
-Design and phases: [docs/plan.md](docs/plan.md). Read it before making
-structural changes. How the licences fit together is in
-[docs/licensing.md](docs/licensing.md).
+## Why a separate app
+
+A shell built into Gotcha would run with Gotcha's Android user ID. PRoot only
+rewrites file paths and is not a security boundary, so any command could read
+or change Gotcha's settings, chats and memory. A separate app gets its own
+user ID, and Android's sandbox keeps it out of Gotcha's data. It can also
+target Android 9 (API 28), which still lets an app run programs from its own
+storage, while Gotcha keeps its newer target.
+
+How Gotcha talks to it: [docs/interface.md](docs/interface.md). Who may call
+it: [docs/security.md](docs/security.md).
+
+## Known limits
+
+- **ARM64 phones only.**
+- **Process kills.** Android 12 and later may end child processes of
+  background apps, so a long build can die with signal 9. The foreground
+  service makes this less likely but cannot prevent it.
+- **Speed.** PRoot intercepts every system call, so package installs and
+  compiles are slower than in Termux.
+- **Target 28.** Installing may show an "app built for an older version of
+  Android" warning, updates always ask the user, and the app cannot be on the
+  Play Store. The minimum target Android accepts rises over time.
+- **First run needs the internet** to download the Ubuntu rootfs.
 
 ## Licence
 

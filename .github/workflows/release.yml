@@ -3,8 +3,7 @@ name: Release
 # Builds the signed companion APK for a version tag (v0.1.0, ...) and attaches
 # it, with its SHA-256, to a release in this repository. The repository is
 # private, so the release is too: testers are given the APK by hand, and
-# nothing here publishes it anywhere else (see "Distribution" in
-# docs/plan.md). The tag must match versionName in app/build.gradle.kts and
+# nothing here publishes it anywhere else. The tag must match versionName in app/build.gradle.kts and
 # point at a commit on main.
 #
 # Needs these repository secrets (the same values as Gotcha's release, because
