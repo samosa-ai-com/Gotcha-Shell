@@ -1,20 +1,19 @@
-## Unreleased (versionCode 6)
+# Changelog
+
+## 0.3.0 (versionCode 6) - unreleased, Binder interface version 6
 
 ### Changed
-- Runtime pin raised to the bundle now published at
-  `samosa-ai-com/gotcha-proot-dist` tag `5.1.107.91-1`:
-  `PINNED_SHA256 = dbce4c6d1249a30d80b2ba3be6a650e3f16c2630e480e6a33433aa415435ae36`.
-  The digest is compiled in, so a runtime bundle must always have a matching
-  companion APK; a mismatch refuses every install rather than running bytes the
-  APK did not name.
-
-### Note for deployment
-This build is the one that must ship alongside the hub's
-`SHELL_RUNTIME_SHA256`. If the published bundle is rebuilt, this constant has to
-change with it and the APK rebuilt — see
-`the backend repository/docs/operations/gotcha-shell-deployment.md`.
-
-# Changelog
+- PRoot is built into the APK from source (with talloc and libandroid-shmem)
+  and runs as a separate program; the runtime download, the backend lookup
+  and the pinned bundle are gone. An old downloaded copy (`proot/`,
+  `proot-staging/` and `proot-version` under filesDir) is removed on start;
+  the Linux system is left alone.
+- `offerRuntime` does nothing (released Gotcha versions still call it, so the
+  method stays) and `installRuntime` returns at once; `ShellInfo.runtimeReady`
+  is always true and `runtimeInstalling` always false. The Binder interface
+  version stays 6.
+- Gotcha treats Shell versionCode 6 and later as carrying PRoot, so this must
+  ship as versionCode 6 or later.
 
 ## 0.2.0 (versionCode 5) - 2026-11-20, Binder interface version 6
 

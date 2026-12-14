@@ -27,7 +27,8 @@ class ShellRuntime(private val context: Context, val rootfs: Rootfs, val proot: 
     /** Spawns [guestCommand] inside the rootfs. */
     fun spawn(guestCommand: List<String>, options: Options = Options()): SpawnedProcess {
         // Separate messages: Gotcha tells them apart and offers the right
-        // next step (download the runtime, or install the Linux system).
+        // next step (reinstall this app, whose APK carries the runtime, or
+        // install the Linux system).
         check(proot.isReady) { "No Linux runtime installed" }
         check(rootfs.isReady) { "No rootfs installed" }
         RootfsConfig.refreshDns(rootfs.dir, dnsServers())
