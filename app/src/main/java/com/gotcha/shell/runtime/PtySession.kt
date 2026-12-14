@@ -21,6 +21,9 @@ class PtySession private constructor(
 ) : ManagedSession {
     @Volatile private var closed = false
 
+    /** True once the wait thread has reaped [pid]; it must not be signalled after that. */
+    @Volatile private var exited = false
+
     @Synchronized
     override fun resize(rows: Int, cols: Int): Boolean {
         if (closed) return false
@@ -36,6 +39,7 @@ class PtySession private constructor(
         thread(name = "pty-in-$pid") { pump(sockIn, ptyOut) }
         thread(name = "pty-wait-$pid") {
             NativeSpawn.waitFor(pid, false)
+            exited = true
             close()
         }
     }
@@ -62,7 +66,14 @@ class PtySession private constructor(
     override fun close() {
         if (closed) return
         closed = true
-        NativeSpawn.kill(pid, SIGHUP)
+        // PRoot ignores SIGHUP, so ending the session must end PRoot itself,
+        // or the login shell keeps running (issue #5). Off this thread: the
+        // grace period must not hold the lock or a pump thread.
+        if (!exited) {
+            thread(name = "pty-end-$pid", isDaemon = true) {
+                SessionEnd.end(signal = { NativeSpawn.kill(pid, it) }, exited = { exited })
+            }
+        }
         // The pump threads hold dups of the socket; shutdown() (unlike close)
         // wakes their blocked reads and tells the client the session ended.
         runCatching { Os.shutdown(local.fileDescriptor, OsConstants.SHUT_RDWR) }
@@ -73,7 +84,6 @@ class PtySession private constructor(
 
     companion object {
         private const val BUFFER = 8192
-        private const val SIGHUP = 1
 
         /** A started session and the client's end of its socket. */
         class Opened(val session: PtySession, val socket: ParcelFileDescriptor)
