@@ -52,7 +52,7 @@ Third-party code in the APK:
 
 Every licence text and notice travels in the APK under
 [app/src/main/assets/licenses](app/src/main/assets/licenses). Why the
-licences fit together: [docs/licensing.md](docs/licensing.md).
+licences fit together: [third_party/README.md](third_party/README.md).
 
 ## Building
 

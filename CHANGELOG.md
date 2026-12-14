@@ -18,7 +18,7 @@
 ## 0.2.0 (versionCode 5) - 2026-11-20, Binder interface version 6
 
 The companion is now proprietary software, and no GPL or LGPL binary ships in
-its APK any more. See [docs/licensing.md](docs/licensing.md).
+its APK any more.
 
 ### Licensing
 

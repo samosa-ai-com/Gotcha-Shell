@@ -6,7 +6,7 @@ import java.io.File
  * Where the Linux runtime is. PRoot (GPL-2.0), talloc (LGPL-3.0) and
  * libandroid-shmem (BSD-3) are built from source into this APK and run as a
  * separate process. See app/src/main/assets/licenses/proot-SOURCE.txt and
- * docs/licensing.md before changing anything here.
+ * third_party/README.md before changing anything here.
  *
  * Everything comes from [nativeDir], the app's nativeLibraryDir, which the
  * package manager keeps executable — the same reason the rootfs works under
