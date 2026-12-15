@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (versionCode 6) - unreleased, Binder interface version 6
+## 0.3.0 (versionCode 6) - 2026-12-15, Binder interface version 6
 
 ### Licensing
 - Gotcha Shell is free software again, under AGPL-3.0-or-later like Gotcha.
